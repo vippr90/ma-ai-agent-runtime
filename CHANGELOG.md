@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 - 2026-12-08
+
+- Add in-memory pause/resume for approval-gated tasks.
+- Resume from the exact pending step without replaying completed tool calls.
+- Make approvals single-use and bound to task ID and tool name.
+- Add cancellation for tasks awaiting approval.
+- Add regression tests for multi-step approval and cancellation.
+
 ## 0.1.0 - 2026-12-08
 
 - Initial provider-neutral agent runtime.
