@@ -119,8 +119,11 @@ export function registerSkillAgentTools({ tools, registry, executors = {} } = {}
       const provenance = typeof registry.getProvenance === "function"
         ? await registry.getProvenance(id)
         : null;
-      if (provenance?.status === "recorded" && provenance.provenanceMatchesCurrent !== true) {
-        throw new Error(`Recorded Skill provenance does not match current installed bytes: ${id}`);
+      if (provenance?.status === "recorded" && (
+        provenance.provenanceMatchesCurrent !== true ||
+        provenance.trust?.trustMatchesCurrent !== true
+      )) {
+        throw new Error(`Recorded Skill provenance or trust receipt does not match current installed bytes: ${id}`);
       }
       if (evaluation.verdict === "blocked") {
         throw new Error(`Static evaluation blocked Skill invocation: ${id}`);
