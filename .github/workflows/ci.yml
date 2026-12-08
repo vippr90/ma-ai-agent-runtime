@@ -3,6 +3,7 @@ name: CI
 # Keep the cross-repository matrix aligned with the current Registry branch head.
 # Registry archive installation remains independently covered by its own CI matrix.
 # Runtime integration confirms signed catalog installation pauses for human approval.
+# Catalog loader preserves the verified attestation used by the install callback.
 
 on:
   push:
