@@ -63,6 +63,6 @@ This is an integration boundary, not a sandbox or a complete Skill execution eng
 - The executor runs with the host process's permissions. Use process isolation, least privilege, timeouts, resource limits, and authenticated approvals before production use.
 - Manifest permission declarations are not enforced by this adapter.
 - There is a possible time-of-check/time-of-use race if another local process modifies a Skill between verification and host execution.
-- Pending tasks and audit records remain in-memory in Agent Runtime v0.2.x.
+- Pending tasks and audit records remain in-memory in Agent Runtime v0.3.x.
 
 For these reasons, the default architecture should use Skills as reviewed capabilities invoked through host-owned adapters—not arbitrary package code loaded into the MA process.
