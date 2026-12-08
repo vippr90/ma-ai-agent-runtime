@@ -123,44 +123,70 @@ export function registerSkillAgentTools({ tools, registry, executors = {}, catal
         return { count: updates.length, updates };
       }
     });
-    if (typeof catalogProvider.install === "function") {
+      });
+    }
+    if (typeof catalogProvider.update === "function") {
       tools.register({
-        name: "ma.skills.catalog.install",
-        description: "Install a specific trusted, signed catalog Skill after Agent Runtime policy approval. The installed Skill remains disabled.",
+        name: "ma.skills.catalog.update",
+        description: "Update an installed Skill to an exact trusted signed catalog version after Agent Runtime approval. The updated Skill remains disabled and requires fresh trust.",
         inputSchema: {
           type: "object",
-          required: ["skillId", "version"],
+          required: ["skillId", "version", "expectedCurrentDigest"],
           properties: {
             skillId: { type: "string" },
-            version: { type: "string" }
+            version: { type: "string" },
+            expectedCurrentDigest: { type: "string" },
+            acceptFindings: { type: "boolean" }
           },
           additionalProperties: false
         },
-        execute: async ({ skillId, version } = {}) => {
+        execute: async ({ skillId, version, expectedCurrentDigest, acceptFindings = false } = {}) => {
           const id = requireSkillId(skillId);
-          if (typeof version !== "string" || !version.trim()) throw new TypeError("An exact Skill version is required");
+          if (typeof version !== "string" || !version.trim()) throw new TypeError("An exact target Skill version is required");
+          if (typeof expectedCurrentDigest !== "string" || !/^[a-f0-9]{64}$/.test(expectedCurrentDigest)) {
+            throw new TypeError("A reviewed expectedCurrentDigest is required");
+          }
+          if (typeof acceptFindings !== "boolean") throw new TypeError("acceptFindings must be a boolean");
+          const current = await registry.get(id);
+          if (!current) throw new Error(`Skill is not installed: ${id}`);
+          if (current.digest !== expectedCurrentDigest) {
+            throw new Error("Installed Skill digest changed; refresh inspection and request approval again");
+          }
           const catalog = await catalogProvider.load();
           if (!catalog || catalog.schemaVersion !== 1 || !Array.isArray(catalog.entries)) {
             throw new Error("Catalog provider returned an invalid or unvalidated catalog");
           }
           const entry = catalog.entries.find(candidate => candidate.id === id && candidate.version === version);
-          if (!entry) throw new Error(`Skill version is not present in the validated catalog: ${id}@${version}`);
+          if (!entry) throw new Error(`Exact Skill version is not present in the validated catalog: ${id}@${version}`);
           if (entry.publisher?.status !== "verified-metadata" || entry.publisher?.valid !== true) {
             throw new Error("Catalog Skill does not have a verified trusted publisher attestation");
           }
-          if (await registry.get(id)) throw new Error(`Skill is already installed; updates require a separate reviewed workflow: ${id}`);
-          await catalogProvider.install(entry);
-          const installed = await registry.get(id);
-          if (!installed || installed.version !== version || installed.enabled === true) {
-            throw new Error("Catalog installer did not produce the expected disabled Registry installation");
+          const candidates = await catalogProvider.findUpdates(catalog, [{
+            id,
+            version: current.version
+          }]);
+          if (!Array.isArray(candidates) || !candidates.some(candidate =>
+            candidate.id === id && candidate.availableVersion === version && candidate.publisherVerified === true
+          )) {
+            throw new Error("Catalog does not declare this as a newer trusted update for the installed Skill");
+          }
+          const result = await catalogProvider.update(entry, {
+            expectedCurrentDigest,
+            acceptFindings
+          });
+          const updated = await registry.get(id);
+          if (!updated || updated.version !== version || updated.enabled === true) {
+            throw new Error("Catalog updater did not produce the expected disabled Registry version");
           }
           return {
-            installed: true,
+            updated: true,
             enabled: false,
             id,
+            previousVersion: current.version,
             version,
-            digest: installed.digest,
-            publisher: entry.publisher
+            digest: updated.digest,
+            publisher: entry.publisher,
+            updateResult: result
           };
         }
       });
