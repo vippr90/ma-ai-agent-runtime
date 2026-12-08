@@ -4,7 +4,7 @@ A provider-neutral, policy-governed runtime for executing tool-using AI agent pl
 
 [![CI](https://github.com/vippr90/ma-ai-agent-runtime/actions/workflows/ci.yml/badge.svg)](https://github.com/vippr90/ma-ai-agent-runtime/actions/workflows/ci.yml)
 
-- **Version:** 0.1.0
+- **Version:** 0.2.0
 - **Runtime:** Node.js 20+
 - **Dependencies:** zero runtime dependencies
 - **License:** MIT
@@ -20,6 +20,9 @@ MA-AI Agent Runtime is that boundary. It does not call an LLM itself. Connect an
 - Provider-neutral tool registry
 - Three policy modes: `open`, `confirm`, and `restricted`
 - Explicit approval bound to the exact task ID and tool name
+- Safe in-process pause/resume: completed steps are not replayed
+- Single-use approval for one matching tool call
+- Cancellation of tasks awaiting approval
 - Maximum step limit
 - Structured lifecycle and audit events
 - Tool failure capture
@@ -50,12 +53,24 @@ const result = await runtime.run({
 console.log(result);
 ```
 
-Run locally:
+## Human approval and safe resume
 
-```bash
-node --test
-node examples/basic-agent.js
+Use `confirm` for workflows that must pause before each tool call. The runtime stores the pending execution state in memory. After the application authenticates an approver, resume the same task:
+
+```js
+const pending = await runtime.run({ taskId: "task-42", steps });
+if (pending.status === "awaiting_approval") {
+  const result = await runtime.resume("task-42", {
+    taskId: "task-42",
+    toolName: pending.pending.tool,
+    approved: true
+  });
+}
 ```
+
+A resume continues at the paused step; it does **not** replay earlier completed steps. Approval is single-use and must match both task ID and tool name. A later protected step pauses again. Use `runtime.cancel(taskId)` to discard an in-memory pending task.
+
+The runtime's approval object is an application-level signal, not cryptographic proof of identity. Production applications must authenticate approvers outside this library.
 
 ## Policy modes
 
@@ -65,25 +80,14 @@ node examples/basic-agent.js
 | `confirm` | Each tool call pauses until matching explicit approval is supplied |
 | `restricted` | Only tools in the allowlist may execute |
 
-Approval is supplied to the run call:
-
-```js
-await runtime.run({
-  taskId: "task-42",
-  steps: [{ tool: "send_message", input: { text: "Hello" } }],
-  approval: { taskId: "task-42", toolName: "send_message", approved: true }
-});
-```
-
-The approval must match both the task and tool. A caller-provided object is an application-level signal, not cryptographic proof of identity. Production applications must authenticate approvers outside this library.
-
 ## Architecture
 
 1. A planner (human or AI model) produces a sequence of tool steps.
 2. The runtime resolves each tool through the registry.
 3. The policy engine allows, denies, or pauses execution.
 4. Approved tools execute sequentially.
-5. The runtime returns results and an in-memory audit trail.
+5. Paused tasks can resume from the exact pending step or be cancelled.
+6. The runtime returns results and an in-memory audit trail.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -91,17 +95,19 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 **This MVP is not a sandbox.** Registered tool implementations run with the permissions of the host process. Do not register arbitrary shell, filesystem, network, payment, or account-management tools without least-privilege isolation, input validation, timeouts, and external authorization.
 
-The audit trail is in-memory and is not tamper-proof or persistent. Production deployments should add durable append-only storage, authenticated approval channels, schema validation, cancellation, per-tool timeouts, and process isolation.
+Pending task state and the audit trail are in-memory, not persistent or tamper-proof. A process restart loses pending tasks. Production deployments should add durable append-only storage, authenticated approval channels, schema validation, cancellation persistence, per-tool timeouts, and process isolation.
 
 ## Roadmap
 
 - [x] Tool registry
 - [x] Policy modes and explicit approval gate
+- [x] Safe pause/resume without replaying completed steps
+- [x] Pending task cancellation
 - [x] Step limits and audit events
 - [x] Built-in Node.js test suite
 - [ ] JSON Schema validation
-- [ ] Per-tool timeout and cancellation
-- [ ] Persistent audit adapter
+- [ ] Per-tool timeout and cancellation signals
+- [ ] Persistent audit and pending-task adapters
 - [ ] Provider adapters (OpenAI-compatible and local models)
 - [ ] MA-PhoneBridge integration
 - [ ] Signed policy bundles
