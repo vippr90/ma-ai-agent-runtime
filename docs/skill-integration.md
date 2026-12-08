@@ -12,7 +12,7 @@ This adapter connects the local MA-AI Skill Registry to the policy-governed Agen
 - **Host executor only:** Skill package entrypoints are never dynamically imported. The application must inject a trusted executor function for each Skill ID.
 - **Runtime policy:** every invocation is still a normal Agent Runtime tool call. Use `confirm` or `restricted` policy; do not use `open` for untrusted or consequential workflows.
 
-The adapter deliberately uses dependency injection. It does not require the Registry package to be published to npm or assume a shared filesystem layout. Optionally pass a catalogProvider with load() and findUpdates(catalog, installedSkills) methods to register ma.skills.catalog.list and ma.skills.catalog.updates. The host can implement these with the Registry fetchRemoteCatalog() and findCatalogUpdates() APIs. Both tools are metadata-only; neither downloads nor installs packages.
+The adapter deliberately uses dependency injection. It does not require the Registry package to be published to npm or assume a shared filesystem layout. Optionally pass a catalogProvider with load() and findUpdates(catalog, installedSkills) methods to register ma.skills.catalog.list and ma.skills.catalog.updates. The host can implement these with the Registry fetchRemoteCatalog() and findCatalogUpdates() APIs. Both tools are metadata-only; neither downloads nor installs packages. If the provider also supplies install(entry), the adapter registers ma.skills.catalog.install. Configure PolicyEngine with requireApprovalFor containing "ma.skills.catalog.install"; installation then occurs only after the normal Agent Runtime approval flow and the installed Skill remains disabled.
 
 ## Example
 
