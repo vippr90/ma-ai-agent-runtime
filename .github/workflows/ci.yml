@@ -4,6 +4,7 @@ name: CI
 # Registry archive installation remains independently covered by its own CI matrix.
 # Runtime integration confirms signed catalog installation pauses for human approval.
 # Catalog loader preserves the verified attestation used by the install callback.
+# Integration test resolves the sibling Registry checkout for local Windows execution.
 
 on:
   push:
