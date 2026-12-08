@@ -123,7 +123,6 @@ export function registerSkillAgentTools({ tools, registry, executors = {}, catal
         return { count: updates.length, updates };
       }
     });
-      });
     if (typeof catalogProvider.install === "function") {
       tools.register({
         name: "ma.skills.catalog.install",
