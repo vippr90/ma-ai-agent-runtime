@@ -135,11 +135,27 @@ test("refuses invocation when recorded provenance no longer matches installed by
   const { calls, registry, tools } = fixture();
   registry.getProvenance = async () => ({
     status: "recorded",
-    provenanceMatchesCurrent: false
+    provenanceMatchesCurrent: false,
+    trust: { trustMatchesCurrent: true }
   });
   await assert.rejects(
     tools.get("ma.skills.invoke").execute({ skillId: "hello-skill" }),
-    /provenance does not match current installed bytes/
+    /provenance or trust receipt does not match current installed bytes/
+  );
+  assert.equal(calls.length, 0);
+});
+
+
+test("refuses locally enabled state without a matching digest-bound trust receipt", async () => {
+  const { calls, registry, tools } = fixture();
+  registry.getProvenance = async () => ({
+    status: "recorded",
+    provenanceMatchesCurrent: true,
+    trust: { trustMatchesCurrent: false }
+  });
+  await assert.rejects(
+    tools.get("ma.skills.invoke").execute({ skillId: "hello-skill" }),
+    /provenance or trust receipt does not match current installed bytes/
   );
   assert.equal(calls.length, 0);
 });
