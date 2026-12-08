@@ -53,7 +53,7 @@ function tarGzip(manifestText, skillText) {
     Buffer.alloc(1024)
   ]));
 }
-\nasync function makeFixture(t, skillText = "# Demo Skill\n\nA harmless test capability.\n") {
+async function makeFixture(t, skillText = "# Demo Skill\n\nA harmless test capability.\n") {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), "ma-e2e-"));
   const source = path.join(base, "source");
   const root = path.join(base, "registry");
@@ -358,7 +358,7 @@ test("signed catalog update waits for Agent Runtime approval and revokes old tru
     permissions: [],
     tags: ["test"]
   }, null, 2);
-  const skillText = "# Demo Skill v1.1.0\\n";
+  const skillText = "# Demo Skill v1.1.0\n";
   await fs.writeFile(path.join(publisherDir, "skill.json"), manifestText);
   await fs.writeFile(path.join(publisherDir, "SKILL.md"), skillText);
 
