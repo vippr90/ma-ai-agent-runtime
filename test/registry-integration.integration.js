@@ -44,6 +44,9 @@ test("real Registry install -> review/enable -> Runtime approval -> host executo
     expectedDigest: installed.digest
   });
   assert.equal(enabled.enabled, true);
+  const trustedRecord = await registry.getProvenance(installed.id);
+  assert.equal(trustedRecord.provenanceMatchesCurrent, true);
+  assert.equal(trustedRecord.trust.trustMatchesCurrent, true);
 
   const calls = [];
   const tools = new ToolRegistry();
@@ -67,6 +70,10 @@ test("real Registry install -> review/enable -> Runtime approval -> host executo
     })
   });
 
+  const inspected = await tools.get("ma.skills.inspect").execute({ skillId: installed.id });
+  assert.equal(inspected.provenance.status, "recorded");
+  assert.equal(inspected.provenance.trust.trustMatchesCurrent, true);
+
   const pending = await runtime.run({
     taskId: "real-registry-e2e",
     steps: [{
@@ -83,6 +90,7 @@ test("real Registry install -> review/enable -> Runtime approval -> host executo
     approved: true
   });
   assert.equal(completed.status, "completed");
+  assert.equal(completed.results[0].output.provenanceStatus, "recorded");
   assert.deepEqual(completed.results[0].output.output, {
     accepted: true,
     executor: "host-controlled"
