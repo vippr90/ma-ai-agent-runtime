@@ -54,7 +54,7 @@ console.log(result);
 
 ## Skill Registry integration
 
-The `registerSkillAgentTools()` adapter adds `ma.skills.list`, `ma.skills.inspect`, and `ma.skills.invoke`. It checks explicit Registry trust, re-verifies the installed digest, and runs static evaluation before invocation. Skill package entrypoints are **never** imported: execution requires a separately reviewed, host-provided executor.
+The `registerSkillAgentTools()` adapter adds `ma.skills.list`, `ma.skills.inspect`, and `ma.skills.invoke`. It checks explicit Registry trust, re-verifies the installed digest, runs static evaluation, and checks recorded provenance when the Registry exposes that API. Skill package entrypoints are **never** imported: execution requires a separately reviewed, host-provided executor.
 
 See [Skill integration guide](docs/skill-integration.md) for setup, approval policy, and limitations. The adapter uses dependency injection and does not require a published npm dependency on the Registry.
 
