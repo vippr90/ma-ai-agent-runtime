@@ -4,7 +4,7 @@ A provider-neutral, policy-governed runtime for executing tool-using AI agent pl
 
 [![CI](https://github.com/vippr90/ma-ai-agent-runtime/actions/workflows/ci.yml/badge.svg)](https://github.com/vippr90/ma-ai-agent-runtime/actions/workflows/ci.yml)
 
-- **Version:** 0.2.0
+- **Version:** 0.3.0
 - **Runtime:** Node.js 20+
 - **Dependencies:** zero runtime dependencies
 - **License:** MIT
@@ -23,9 +23,8 @@ MA-AI Agent Runtime is that boundary. It does not call an LLM itself. Connect an
 - Safe in-process pause/resume: completed steps are not replayed
 - Single-use approval for one matching tool call
 - Cancellation of tasks awaiting approval
-- Maximum step limit
-- Structured lifecycle and audit events
-- Tool failure capture
+- Maximum step limit and structured lifecycle/audit events
+- Skill Registry adapter for list, inspect, integrity verification, and host-controlled invocation
 - Zero third-party runtime dependencies
 
 ## Quick start
@@ -53,9 +52,15 @@ const result = await runtime.run({
 console.log(result);
 ```
 
+## Skill Registry integration
+
+The `registerSkillAgentTools()` adapter adds `ma.skills.list`, `ma.skills.inspect`, and `ma.skills.invoke`. It checks explicit Registry trust, re-verifies the installed digest, and runs static evaluation before invocation. Skill package entrypoints are **never** imported: execution requires a separately reviewed, host-provided executor.
+
+See [Skill integration guide](docs/skill-integration.md) for setup, approval policy, and limitations. The adapter uses dependency injection and does not require a published npm dependency on the Registry.
+
 ## Human approval and safe resume
 
-Use `confirm` for workflows that must pause before each tool call. The runtime stores the pending execution state in memory. After the application authenticates an approver, resume the same task:
+Use `confirm` for workflows that must pause before each tool call. After the application authenticates an approver, resume the same task:
 
 ```js
 const pending = await runtime.run({ taskId: "task-42", steps });
@@ -68,9 +73,7 @@ if (pending.status === "awaiting_approval") {
 }
 ```
 
-A resume continues at the paused step; it does **not** replay earlier completed steps. Approval is single-use and must match both task ID and tool name. A later protected step pauses again. Use `runtime.cancel(taskId)` to discard an in-memory pending task.
-
-The runtime's approval object is an application-level signal, not cryptographic proof of identity. Production applications must authenticate approvers outside this library.
+A resume continues at the paused step; it does **not** replay earlier completed steps. Approval is single-use and must match both task ID and tool name. The approval object is an application-level signal, not cryptographic proof of identity; production applications must authenticate approvers externally.
 
 ## Policy modes
 
@@ -80,31 +83,19 @@ The runtime's approval object is an application-level signal, not cryptographic 
 | `confirm` | Each tool call pauses until matching explicit approval is supplied |
 | `restricted` | Only tools in the allowlist may execute |
 
-## Architecture
-
-1. A planner (human or AI model) produces a sequence of tool steps.
-2. The runtime resolves each tool through the registry.
-3. The policy engine allows, denies, or pauses execution.
-4. Approved tools execute sequentially.
-5. Paused tasks can resume from the exact pending step or be cancelled.
-6. The runtime returns results and an in-memory audit trail.
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
 ## Security boundary
 
 **This MVP is not a sandbox.** Registered tool implementations run with the permissions of the host process. Do not register arbitrary shell, filesystem, network, payment, or account-management tools without least-privilege isolation, input validation, timeouts, and external authorization.
 
-Pending task state and the audit trail are in-memory, not persistent or tamper-proof. A process restart loses pending tasks. Production deployments should add durable append-only storage, authenticated approval channels, schema validation, cancellation persistence, per-tool timeouts, and process isolation.
+The Registry adapter does not enforce manifest permission declarations and does not execute Skill package entrypoints. Pending task state and audit records remain in-memory, not persistent or tamper-proof. Production deployments need authenticated approvals, durable audit storage, per-tool timeouts, and process isolation.
 
 ## Roadmap
 
-- [x] Tool registry
-- [x] Policy modes and explicit approval gate
+- [x] Tool registry, policy modes, explicit approval gate
 - [x] Safe pause/resume without replaying completed steps
-- [x] Pending task cancellation
-- [x] Step limits and audit events
+- [x] Pending task cancellation, step limits, and audit events
 - [x] Built-in Node.js test suite
+- [x] Skill Registry adapter with trust, integrity, and static-evaluation gates
 - [ ] JSON Schema validation
 - [ ] Per-tool timeout and cancellation signals
 - [ ] Persistent audit and pending-task adapters
