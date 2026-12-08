@@ -1,20 +1,15 @@
 # Changelog
 
-## 0.2.0 - 2026-12-08
+## 0.3.0
 
-- Add in-memory pause/resume for approval-gated tasks.
-- Resume from the exact pending step without replaying completed tool calls.
-- Make approvals single-use and bound to task ID and tool name.
-- Add cancellation for tasks awaiting approval.
-- Add regression tests for multi-step approval and cancellation.
+- Add a dependency-injected adapter for MA-AI Skill Registry.
+- Add list, inspect, integrity verification, static evaluation, and host-executor invocation tools.
+- Require Registry trust/enablement and Agent Runtime policy approval before Skill invocation.
+- Never dynamically import or execute a Skill package entrypoint.
+- Document sandbox, trust-state, and time-of-check/time-of-use limitations.
 
-## 0.1.0 - 2026-12-08
+## 0.2.0
 
-- Initial provider-neutral agent runtime.
-- Tool registry and policy engine.
-- Open, confirm, and restricted policy modes.
-- Task/tool-bound explicit approval.
-- Maximum step enforcement.
-- Structured audit events and tool failure capture.
-- Six automated tests and executable example.
-- GitHub Actions CI for Node.js 20, 22, and 24.
+- Add safe in-process pause/resume and pending-task cancellation.
+- Prevent replay of completed tool calls after approval.
+- Add explicit, single-use approval matching task ID and tool name.
