@@ -7,6 +7,7 @@ This adapter connects the local MA-AI Skill Registry to the policy-governed Agen
 - **Read-only discovery:** `ma.skills.list` and `ma.skills.inspect` list, inspect, verify integrity, and run the Registry's static heuristic evaluator.
 - **Explicit trust gate:** `ma.skills.invoke` refuses Skills unless Registry state says they are enabled and trusted.
 - **Integrity gate:** invocation re-computes the installed Skill digest and compares it with the digest recorded by the Registry.
+- **Provenance gate:** when supported by the Registry version, invocation checks that recorded provenance still matches current installed bytes; inspection exposes the provenance report.
 - **Static gate:** critical findings block invocation. A `review-required` verdict is allowed only because the Registry's enable flow requires an explicit acknowledgement for non-critical findings.
 - **Host executor only:** Skill package entrypoints are never dynamically imported. The application must inject a trusted executor function for each Skill ID.
 - **Runtime policy:** every invocation is still a normal Agent Runtime tool call. Use `confirm` or `restricted` policy; do not use `open` for untrusted or consequential workflows.
