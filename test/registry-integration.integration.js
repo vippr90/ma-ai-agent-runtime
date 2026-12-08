@@ -17,7 +17,8 @@ const {
   createCatalogEntry,
   createCatalogDocument,
   fetchRemoteCatalog,
-  findCatalogUpdates
+  findCatalogUpdates,
+  downloadAndUpdateCatalogSkill
 } = await import(pathToFileURL(registryPath).href);
 import { AgentRuntime, ToolRegistry, PolicyEngine, registerSkillAgentTools } from "../src/index.js";
 
@@ -25,7 +26,7 @@ import { AgentRuntime, ToolRegistry, PolicyEngine, registerSkillAgentTools } fro
 function tarHeader(name, size) {
   const header = Buffer.alloc(512);
   header.write(name, 0, 100, "utf8");
-  const octal = (value, offset, length) => header.write(value.toString(8).padStart(length - 1, "0") + "\\0", offset, length, "ascii");
+  const octal = (value, offset, length) => header.write(value.toString(8).padStart(length - 1, "0") + "\0", offset, length, "ascii");
   octal(0o644, 100, 8);
   octal(0, 108, 8);
   octal(0, 116, 8);
@@ -33,11 +34,11 @@ function tarHeader(name, size) {
   octal(0, 136, 12);
   header.fill(0x20, 148, 156);
   header[156] = "0".charCodeAt(0);
-  header.write("ustar\\0", 257, 6, "ascii");
+  header.write("ustar\0", 257, 6, "ascii");
   header.write("00", 263, 2, "ascii");
   let checksum = 0;
   for (const byte of header) checksum += byte;
-  header.write(checksum.toString(8).padStart(6, "0") + "\\0 ", 148, 8, "ascii");
+  header.write(checksum.toString(8).padStart(6, "0") + "\0 ", 148, 8, "ascii");
   return header;
 }
 function tarFile(name, value) {
