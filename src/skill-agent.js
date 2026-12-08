@@ -69,13 +69,17 @@ export function registerSkillAgentTools({ tools, registry, executors = {} } = {}
         registry.verify(id),
         registry.evaluate(id)
       ]);
+      const provenance = typeof registry.getProvenance === "function"
+        ? await registry.getProvenance(id)
+        : { status: "unavailable" };
       return {
         found: true,
         skill: item.manifest,
         enabled: item.enabled === true,
         trustedAt: item.trustedAt ?? null,
         integrity,
-        evaluation
+        evaluation,
+        provenance
       };
     }
   });
@@ -112,6 +116,12 @@ export function registerSkillAgentTools({ tools, registry, executors = {} } = {}
       }
 
       const evaluation = await registry.evaluate(id);
+      const provenance = typeof registry.getProvenance === "function"
+        ? await registry.getProvenance(id)
+        : null;
+      if (provenance?.status === "recorded" && provenance.provenanceMatchesCurrent !== true) {
+        throw new Error(`Recorded Skill provenance does not match current installed bytes: ${id}`);
+      }
       if (evaluation.verdict === "blocked") {
         throw new Error(`Static evaluation blocked Skill invocation: ${id}`);
       }
@@ -132,6 +142,7 @@ export function registerSkillAgentTools({ tools, registry, executors = {} } = {}
         skillId: id,
         digest: integrity.actual,
         evaluationVerdict: evaluation.verdict,
+        provenanceStatus: provenance?.status ?? "unavailable",
         output
       };
     }
