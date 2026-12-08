@@ -1,4 +1,5 @@
 name: CI
+# Integration tests exercise the live Registry feature branch and signed catalog APIs.
 
 on:
   push:
