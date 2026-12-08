@@ -1,6 +1,6 @@
 # MA-AI Repository Suite — Portfolio Roadmap
 
-This file defines the intended family of interoperable repositories. The first implementation is **MA-AI Agent Runtime**. The remaining repositories are planned modules, not yet implemented or published.
+This file defines the intended family of interoperable repositories. The first implementation, **MA-AI Agent Runtime**, is published as an open-source repository. The remaining repositories are planned modules, not yet implemented or published.
 
 ## Repository portfolio
 
@@ -25,7 +25,7 @@ This file defines the intended family of interoperable repositories. The first i
 
 ## Delivery stages
 
-1. **Foundation:** publish and validate `ma-ai-agent-runtime` (current MVP 0.1.0).
+1. **Foundation:** `ma-ai-agent-runtime` published; v0.2.0 merged to main with safe pause/resume and passing CI.
 2. **Knowledge assets:** implement `ma-ai-skill-registry`.
 3. **Trust and quality:** implement `ma-ai-evaluator`.
 4. **Orchestration:** implement `ma-ai-workforce`.
@@ -34,4 +34,4 @@ This file defines the intended family of interoperable repositories. The first i
 
 ## Current truth
 
-Only the first repository has source code and passing local tests at this point. Other names are architecture commitments and backlog, not completed products.
+Only the first repository currently has implemented source code and verified GitHub Actions CI. Other names are architecture commitments and backlog, not completed products.
