@@ -1,6 +1,7 @@
 name: CI
 # Integration tests exercise the live Registry feature branch and signed catalog APIs.
 # Keep the cross-repository matrix aligned with the current Registry branch head.
+# Registry archive installation remains independently covered by its own CI matrix.
 
 on:
   push:
