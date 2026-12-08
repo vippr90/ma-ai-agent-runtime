@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: vippr90/ma-ai-skill-registry
-          ref: main
+          ref: feature/trust-provenance-v0.3
           path: ma-ai-skill-registry
       - uses: actions/setup-node@v4
         with:
