@@ -1,11 +1,23 @@
 import test from "node:test";
 import { generateKeyPairSync } from "node:crypto";
 import assert from "node:assert/strict";
-import { promises as fs } from "node:fs";
+import { promises as fs, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { SkillRegistry, TrustStore, createCatalogEntry, createCatalogDocument, fetchRemoteCatalog, findCatalogUpdates } from "../ma-ai-skill-registry/src/index.js";
+const testDirectory = path.dirname(fileURLToPath(import.meta.url));
+const siblingRegistryPath = path.resolve(testDirectory, "../../ma-ai-skill-registry/src/index.js");
+const ciRegistryPath = path.resolve(testDirectory, "../ma-ai-skill-registry/src/index.js");
+const registryPath = existsSync(siblingRegistryPath) ? siblingRegistryPath : ciRegistryPath;
+const {
+  SkillRegistry,
+  TrustStore,
+  createCatalogEntry,
+  createCatalogDocument,
+  fetchRemoteCatalog,
+  findCatalogUpdates
+} = await import(pathToFileURL(registryPath).href);
 import { AgentRuntime, ToolRegistry, PolicyEngine, registerSkillAgentTools } from "../src/index.js";
 
 async function makeFixture(t, skillText = "# Demo Skill\n\nA harmless test capability.\n") {
