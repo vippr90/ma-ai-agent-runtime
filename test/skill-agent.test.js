@@ -17,7 +17,7 @@ function fixture(overrides = {}) {
     async get(id) { return id === "hello-skill" ? item : null; },
     async verify() { return { valid: true, expected: item.digest, actual: item.digest }; },
     async evaluate() { return { verdict: "no-known-indicators", findings: [] }; },
-    async getProvenance() { return { status: "recorded", provenanceMatchesCurrent: true }; }
+    async getProvenance() { return { status: "recorded", provenanceMatchesCurrent: true, trust: { trustMatchesCurrent: true } }; }
   };
   const tools = new ToolRegistry();
   registerSkillAgentTools({
@@ -194,8 +194,9 @@ test("registers optional read-only catalog discovery and update tools", async ()
 
 test("does not register catalog tools without an explicit provider", () => {
   const { tools } = fixture();
-  assert.equal(tools.get("ma.skills.catalog.list"), undefined);
-  assert.equal(tools.get("ma.skills.catalog.updates"), undefined);
+  const names = tools.list().map(tool => tool.name);
+  assert.equal(names.includes("ma.skills.catalog.list"), false);
+  assert.equal(names.includes("ma.skills.catalog.updates"), false);
 });
 
 test("rejects an invalid catalog provider before registering catalog tools", () => {
