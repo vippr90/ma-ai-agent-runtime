@@ -159,3 +159,50 @@ test("refuses locally enabled state without a matching digest-bound trust receip
   );
   assert.equal(calls.length, 0);
 });
+
+
+test("registers optional read-only catalog discovery and update tools", async () => {
+  const calls = [];
+  const { registry } = fixture();
+  const catalog = {
+    schemaVersion: 1,
+    sourceUrl: "https://raw.githubusercontent.com/example/catalog/main/index.json",
+    fetchedAt: "2026-12-08T00:00:00.000Z",
+    entries: [{ id: "hello-skill", version: "2.0.0", publisher: { valid: true } }]
+  };
+  const tools = new ToolRegistry();
+  registerSkillAgentTools({
+    tools,
+    registry,
+    catalogProvider: {
+      async load() { calls.push("load"); return catalog; },
+      findUpdates(received, installed) {
+        assert.equal(received, catalog);
+        assert.ok(Array.isArray(installed));
+        return [{ id: "hello-skill", currentVersion: "1.0.0", availableVersion: "2.0.0" }];
+      }
+    }
+  });
+  const listed = await tools.get("ma.skills.catalog.list").execute();
+  assert.equal(listed.count, 1);
+  assert.equal(listed.entries[0].version, "2.0.0");
+  const updates = await tools.get("ma.skills.catalog.updates").execute();
+  assert.equal(updates.count, 1);
+  assert.equal(updates.updates[0].availableVersion, "2.0.0");
+  assert.equal(calls.length, 2);
+});
+
+test("does not register catalog tools without an explicit provider", () => {
+  const { tools } = fixture();
+  assert.equal(tools.get("ma.skills.catalog.list"), undefined);
+  assert.equal(tools.get("ma.skills.catalog.updates"), undefined);
+});
+
+test("rejects an invalid catalog provider before registering catalog tools", () => {
+  const { registry } = fixture();
+  const tools = new ToolRegistry();
+  assert.throws(
+    () => registerSkillAgentTools({ tools, registry, catalogProvider: {} }),
+    /catalogProvider must provide load/
+  );
+});
