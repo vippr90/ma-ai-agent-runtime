@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AgentRuntime, ToolRegistry, PolicyEngine } from "../src/index.js";
+import { registerSkillAgentTools } from "../src/skill-agent.js";
+
+function fixture(overrides = {}) {
+  const calls = [];
+  const item = {
+    enabled: true,
+    trustedAt: "2026-12-08T00:00:00.000Z",
+    digest: "a".repeat(64),
+    manifest: { id: "hello-skill", version: "1.0.0", entry: "index.js" },
+    ...overrides
+  };
+  const registry = {
+    async list() { return [{ id: "hello-skill", enabled: item.enabled }]; },
+    async get(id) { return id === "hello-skill" ? item : null; },
+    async verify() { return { valid: true, expected: item.digest, actual: item.digest }; },
+    async evaluate() { return { verdict: "no-known-indicators", findings: [] }; }
+  };
+  const tools = new ToolRegistry();
+  registerSkillAgentTools({
+    tools,
+    registry,
+    executors: {
+      "hello-skill": async (input, context) => {
+        calls.push({ input, context });
+        return { greeting: input.name ?? "world" };
+      }
+    }
+  });
+  return { calls, item, registry, tools };
+}
+
+test("registers list, inspect and invoke tools without loading Skill package code", async () => {
+  const { tools } = fixture();
+  assert.deepEqual(tools.list().map(tool => tool.name), [
+    "ma.skills.list", "ma.skills.inspect", "ma.skills.invoke"
+  ]);
+  assert.equal((await tools.get("ma.skills.list").execute())[0].id, "hello-skill");
+  const inspected = await tools.get("ma.skills.inspect").execute({ skillId: "hello-skill" });
+  assert.equal(inspected.integrity.valid, true);
+  assert.equal(inspected.evaluation.verdict, "no-known-indicators");
+});
+
+test("invokes only through the explicitly injected host executor", async () => {
+  const { calls, tools } = fixture();
+  const result = await tools.get("ma.skills.invoke").execute(
+    { skillId: "hello-skill", input: { name: "MA" } },
+    { taskId: "task-1" }
+  );
+  assert.deepEqual(result.output, { greeting: "MA" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].context.taskId, "task-1");
+  assert.equal(calls[0].context.digest, "a".repeat(64));
+});
+
+test("refuses disabled or untrusted Skills", async () => {
+  const { tools } = fixture({ enabled: false });
+  await assert.rejects(
+    tools.get("ma.skills.invoke").execute({ skillId: "hello-skill" }),
+    /not explicitly trusted and enabled/
+  );
+});
+
+test("refuses tampered Skills before invoking executor", async () => {
+  const { calls, registry, tools } = fixture();
+  registry.verify = async () => ({ valid: false, expected: "a".repeat(64), actual: "b".repeat(64) });
+  await assert.rejects(
+    tools.get("ma.skills.invoke").execute({ skillId: "hello-skill" }),
+    /integrity verification failed/
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("refuses critical static findings before invoking executor", async () => {
+  const { calls, registry, tools } = fixture();
+  registry.evaluate = async () => ({ verdict: "blocked", findings: [{ ruleId: "MASEC001" }] });
+  await assert.rejects(
+    tools.get("ma.skills.invoke").execute({ skillId: "hello-skill" }),
+    /Static evaluation blocked/
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("requires an executor explicitly supplied by the host", async () => {
+  const tools = new ToolRegistry();
+  const { registry } = fixture();
+  registerSkillAgentTools({ tools, registry });
+  await assert.rejects(
+    tools.get("ma.skills.invoke").execute({ skillId: "hello-skill" }),
+    /No trusted host executor/
+  );
+});
+
+test("AgentRuntime policy pauses Skill invocation until matching approval", async () => {
+  const { tools, calls } = fixture();
+  const runtime = new AgentRuntime({
+    tools,
+    policy: new PolicyEngine({ mode: "confirm" })
+  });
+  const pending = await runtime.run({
+    taskId: "approval-task",
+    steps: [{ tool: "ma.skills.invoke", input: { skillId: "hello-skill", input: { name: "MA" } } }]
+  });
+  assert.equal(pending.status, "awaiting_approval");
+  assert.equal(calls.length, 0);
+
+  const completed = await runtime.resume("approval-task", {
+    taskId: "approval-task",
+    toolName: "ma.skills.invoke",
+    approved: true
+  });
+  assert.equal(completed.status, "completed");
+  assert.equal(calls.length, 1);
+  assert.equal(completed.results.length, 1);
+});
+
+test("rejects malformed Skill identifiers and non-object inputs", async () => {
+  const { tools } = fixture();
+  await assert.rejects(
+    tools.get("ma.skills.invoke").execute({ skillId: "../hello-skill" }),
+    /valid skillId/
+  );
+  await assert.rejects(
+    tools.get("ma.skills.invoke").execute({ skillId: "hello-skill", input: "shell command" }),
+    /plain object/
+  );
+});
