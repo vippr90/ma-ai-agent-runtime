@@ -124,6 +124,47 @@ export function registerSkillAgentTools({ tools, registry, executors = {}, catal
       }
     });
       });
+    if (typeof catalogProvider.install === "function") {
+      tools.register({
+        name: "ma.skills.catalog.install",
+        description: "Install a specific trusted, signed catalog Skill after Agent Runtime policy approval. The installed Skill remains disabled.",
+        inputSchema: {
+          type: "object",
+          required: ["skillId", "version"],
+          properties: {
+            skillId: { type: "string" },
+            version: { type: "string" }
+          },
+          additionalProperties: false
+        },
+        execute: async ({ skillId, version } = {}) => {
+          const id = requireSkillId(skillId);
+          if (typeof version !== "string" || !version.trim()) throw new TypeError("An exact Skill version is required");
+          const catalog = await catalogProvider.load();
+          if (!catalog || catalog.schemaVersion !== 1 || !Array.isArray(catalog.entries)) {
+            throw new Error("Catalog provider returned an invalid or unvalidated catalog");
+          }
+          const entry = catalog.entries.find(candidate => candidate.id === id && candidate.version === version);
+          if (!entry) throw new Error(`Skill version is not present in the validated catalog: ${id}@${version}`);
+          if (entry.publisher?.status !== "verified-metadata" || entry.publisher?.valid !== true) {
+            throw new Error("Catalog Skill does not have a verified trusted publisher attestation");
+          }
+          if (await registry.get(id)) throw new Error(`Skill is already installed; use the catalog update workflow: ${id}`);
+          await catalogProvider.install(entry);
+          const installed = await registry.get(id);
+          if (!installed || installed.version !== version || installed.enabled === true) {
+            throw new Error("Catalog installer did not produce the expected disabled Registry installation");
+          }
+          return {
+            installed: true,
+            enabled: false,
+            id,
+            version,
+            digest: installed.digest,
+            publisher: entry.publisher
+          };
+        }
+      });
     }
     if (typeof catalogProvider.update === "function") {
       tools.register({
