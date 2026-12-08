@@ -38,7 +38,7 @@ function assertRegistry(registry) {
  * Executors are trusted host functions keyed by Skill ID; they are not loaded
  * from the Skill package.
  */
-export function registerSkillAgentTools({ tools, registry, executors = {} } = {}) {
+export function registerSkillAgentTools({ tools, registry, executors = {}, catalogProvider } = {}) {
   if (!tools || typeof tools.register !== "function") {
     throw new TypeError("A compatible ToolRegistry is required");
   }
@@ -83,6 +83,47 @@ export function registerSkillAgentTools({ tools, registry, executors = {} } = {}
       };
     }
   });
+
+  if (catalogProvider !== undefined) {
+    if (!catalogProvider || typeof catalogProvider.load !== "function" ||
+        typeof catalogProvider.findUpdates !== "function") {
+      throw new TypeError("catalogProvider must provide load() and findUpdates(catalog, installedSkills)");
+    }
+    tools.register({
+      name: "ma.skills.catalog.list",
+      description: "List validated remote Skill catalog metadata. Does not download or execute packages.",
+      inputSchema: { type: "object", additionalProperties: false },
+      execute: async () => {
+        const catalog = await catalogProvider.load();
+        if (!catalog || catalog.schemaVersion !== 1 || !Array.isArray(catalog.entries)) {
+          throw new Error("Catalog provider returned an invalid or unvalidated catalog");
+        }
+        return {
+          sourceUrl: catalog.sourceUrl ?? null,
+          fetchedAt: catalog.fetchedAt ?? null,
+          count: catalog.entries.length,
+          entries: catalog.entries
+        };
+      }
+    });
+    tools.register({
+      name: "ma.skills.catalog.updates",
+      description: "Compare validated remote catalog metadata with installed Skills. Never installs updates.",
+      inputSchema: { type: "object", additionalProperties: false },
+      execute: async () => {
+        const [catalog, installed] = await Promise.all([
+          catalogProvider.load(),
+          registry.list()
+        ]);
+        if (!catalog || catalog.schemaVersion !== 1 || !Array.isArray(catalog.entries)) {
+          throw new Error("Catalog provider returned an invalid or unvalidated catalog");
+        }
+        const updates = await catalogProvider.findUpdates(catalog, installed);
+        if (!Array.isArray(updates)) throw new Error("Catalog provider returned an invalid update list");
+        return { count: updates.length, updates };
+      }
+    });
+  }
 
   tools.register({
     name: "ma.skills.invoke",
