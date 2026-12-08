@@ -199,3 +199,94 @@ test("real Registry catalog signature -> Runtime catalog discovery and update ch
   assert.equal(installed.length, 1);
   assert.equal(installed[0].version, "1.0.0");
 });
+
+
+test("real signed catalog install waits for policy approval and leaves Skill disabled", async t => {
+  const { registry } = await makeFixture(t);
+  const publisherDir = path.join(path.dirname(registry.root), "catalog-install-source");
+  await fs.mkdir(publisherDir);
+  await fs.writeFile(path.join(publisherDir, "skill.json"), JSON.stringify({
+    schemaVersion: 1,
+    id: "ma.catalog.new",
+    name: "Catalog Install",
+    version: "1.2.0",
+    description: "A signed install integration fixture",
+    author: "MA Test",
+    license: "MIT",
+    entry: "SKILL.md",
+    runtime: { name: "ma-ai", version: "*" },
+    capabilities: [],
+    permissions: [],
+    tags: ["integration"]
+  }, null, 2));
+  await fs.writeFile(path.join(publisherDir, "SKILL.md"), "# Signed catalog install\n");
+
+  const pair = generateKeyPairSync("ed25519");
+  const trustStore = new TrustStore().addKey({ keyId: "ma-install-publisher", publicKey: pair.publicKey });
+  const entry = await createCatalogEntry({
+    skillDirectory: publisherDir,
+    packageUrl: "https://raw.githubusercontent.com/example/skills/main/catalog-install.tar.gz",
+    keyId: "ma-install-publisher",
+    privateKey: pair.privateKey,
+    issuedAt: "2026-12-08T00:00:00.000Z"
+  });
+  const document = createCatalogDocument([entry]);
+  const provider = {
+    load: () => fetchRemoteCatalog("https://raw.githubusercontent.com/example/catalog/main/index.json", {
+      trustStore,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () => JSON.stringify(document)
+      })
+    }),
+    findUpdates: findCatalogUpdates,
+    async install(catalogEntry) {
+      assert.equal(catalogEntry.id, "ma.catalog.new");
+      return registry.install(publisherDir, { attestation: catalogEntry.attestation, trustStore });
+    }
+  };
+
+  let installCalls = 0;
+  const originalInstall = provider.install;
+  provider.install = async catalogEntry => {
+    installCalls++;
+    return originalInstall(catalogEntry);
+  };
+
+  const tools = new ToolRegistry();
+  registerSkillAgentTools({ tools, registry, catalogProvider: provider });
+  const runtime = new AgentRuntime({
+    tools,
+    policy: new PolicyEngine({
+      mode: "restricted",
+      allow: ["ma.skills.catalog.list", "ma.skills.catalog.updates", "ma.skills.catalog.install"],
+      requireApprovalFor: ["ma.skills.catalog.install"]
+    })
+  });
+
+  const pending = await runtime.run({
+    taskId: "catalog-install-approval",
+    steps: [{
+      tool: "ma.skills.catalog.install",
+      input: { skillId: "ma.catalog.new", version: "1.2.0" }
+    }]
+  });
+  assert.equal(pending.status, "awaiting_approval");
+  assert.equal(installCalls, 0);
+  assert.equal(await registry.get("ma.catalog.new"), null);
+
+  const completed = await runtime.resume("catalog-install-approval", {
+    taskId: "catalog-install-approval",
+    toolName: "ma.skills.catalog.install",
+    approved: true
+  });
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.results[0].output.installed, true);
+  assert.equal(completed.results[0].output.enabled, false);
+  assert.equal(installCalls, 1);
+  const installed = await registry.get("ma.catalog.new");
+  assert.equal(installed.enabled, false);
+  assert.equal(installed.provenance.publisherAttestation.status, "verified-at-install");
+});
