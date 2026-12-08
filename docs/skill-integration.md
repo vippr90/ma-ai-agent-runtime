@@ -67,3 +67,7 @@ This is an integration boundary, not a sandbox or a complete Skill execution eng
 - Pending tasks and audit records remain in-memory in Agent Runtime v0.3.x.
 
 For these reasons, the default architecture should use Skills as reviewed capabilities invoked through host-owned adapters—not arbitrary package code loaded into the MA process.
+
+
+### Signed catalog updates
+If the catalog provider also supplies `update(entry, { expectedCurrentDigest, acceptFindings })`, the adapter registers `ma.skills.catalog.update`. The tool requires an exact Skill ID, catalog version, and the installed package's current SHA-256 digest. It checks that the catalog identifies a newer version with a verified publisher attestation, then calls the provider update callback. Configure PolicyEngine with `requireApprovalFor` containing `ma.skills.catalog.update`; the package download and atomic update happen only after approval. The Registry update operation leaves the new version disabled, preserves old trust receipts as history only, and requires a fresh trust decision before invocation. Set `acceptFindings: true` only when a human has reviewed the non-critical static findings.
