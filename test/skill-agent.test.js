@@ -16,7 +16,8 @@ function fixture(overrides = {}) {
     async list() { return [{ id: "hello-skill", enabled: item.enabled }]; },
     async get(id) { return id === "hello-skill" ? item : null; },
     async verify() { return { valid: true, expected: item.digest, actual: item.digest }; },
-    async evaluate() { return { verdict: "no-known-indicators", findings: [] }; }
+    async evaluate() { return { verdict: "no-known-indicators", findings: [] }; },
+    async getProvenance() { return { status: "recorded", provenanceMatchesCurrent: true }; }
   };
   const tools = new ToolRegistry();
   registerSkillAgentTools({
@@ -41,6 +42,7 @@ test("registers list, inspect and invoke tools without loading Skill package cod
   const inspected = await tools.get("ma.skills.inspect").execute({ skillId: "hello-skill" });
   assert.equal(inspected.integrity.valid, true);
   assert.equal(inspected.evaluation.verdict, "no-known-indicators");
+  assert.equal(inspected.provenance.status, "recorded");
 });
 
 test("invokes only through the explicitly injected host executor", async () => {
@@ -50,6 +52,7 @@ test("invokes only through the explicitly injected host executor", async () => {
     { taskId: "task-1" }
   );
   assert.deepEqual(result.output, { greeting: "MA" });
+  assert.equal(result.provenanceStatus, "recorded");
   assert.equal(calls.length, 1);
   assert.equal(calls[0].context.taskId, "task-1");
   assert.equal(calls[0].context.digest, "a".repeat(64));
@@ -126,4 +129,17 @@ test("rejects malformed Skill identifiers and non-object inputs", async () => {
     tools.get("ma.skills.invoke").execute({ skillId: "hello-skill", input: "shell command" }),
     /plain object/
   );
+});
+
+test("refuses invocation when recorded provenance no longer matches installed bytes", async () => {
+  const { calls, registry, tools } = fixture();
+  registry.getProvenance = async () => ({
+    status: "recorded",
+    provenanceMatchesCurrent: false
+  });
+  await assert.rejects(
+    tools.get("ma.skills.invoke").execute({ skillId: "hello-skill" }),
+    /provenance does not match current installed bytes/
+  );
+  assert.equal(calls.length, 0);
 });
