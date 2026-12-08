@@ -17,7 +17,13 @@ jobs:
         node-version: [20, 22, 24]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: vippr90/ma-ai-skill-registry
+          ref: feature/trust-provenance-v0.3
+          path: ma-ai-skill-registry
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
       - run: node --test
+      - run: node --test test/registry-integration.integration.js
