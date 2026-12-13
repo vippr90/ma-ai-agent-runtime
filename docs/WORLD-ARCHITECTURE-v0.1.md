@@ -70,3 +70,11 @@ The existing MA Cloud Workspace Worker and D1 database were discovered. The Work
 - Reverse engineering private APIs or using undocumented endpoints.
 - Storing raw account passwords.
 - Claiming continuous browser execution when no browser runtime is active.
+
+
+## Verified platform constraints (checked 2026-12-14)
+
+- Cloudflare Workers Free: 100,000 requests/day and 10 ms CPU per invocation; Workers Paid / Standard is a separate paid plan.
+- Cloudflare Browser Run Free: 10 browser minutes/day, 3 concurrent sessions, and 60-second browser timeout. This is suitable for short smoke tests, not a continuously running game client.
+- Therefore the first world should be server-authoritative and checkpointable. Browser execution is a short-lived interface, not the persistent brain or long-running host.
+- The connected MA Cloud Worker currently reports `usage_model: standard`. Treat it as potentially billable and do not deploy changes until the account plan and spending guardrails are explicitly verified.
