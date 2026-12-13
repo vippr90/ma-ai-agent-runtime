@@ -10,7 +10,7 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "ma-cloud-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "1c61c3f8-8f32-48e3-8d66-9285009f31e1"
 
 [triggers]
 crons = ["*/15 * * * *"]
