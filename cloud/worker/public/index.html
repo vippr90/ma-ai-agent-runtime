@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10243d">
+  <title>MA Cloud Workspace</title>
+  <style>
+    :root{font-family:Inter,system-ui,Segoe UI,sans-serif;color:#182638;background:#f3f6fa}
+    *{box-sizing:border-box}body{margin:0}.top{background:#10243d;color:white;padding:28px max(22px,calc((100% - 980px)/2))}
+    .top h1{margin:0 0 6px;font-size:25px}.top p{margin:0;color:#c7d5e5}
+    main{max-width:980px;margin:28px auto;padding:0 18px;display:grid;gap:18px}
+    section{background:white;border:1px solid #dce4ed;border-radius:14px;padding:20px;box-shadow:0 3px 12px #10243d0a}
+    h2{font-size:18px;margin:0 0 14px}label{display:block;font-size:13px;font-weight:650;margin:10px 0 6px}
+    input,textarea{width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:11px;font:inherit}
+    textarea{min-height:76px;resize:vertical}button{border:0;border-radius:8px;background:#1765ad;color:white;padding:10px 15px;font-weight:650;cursor:pointer;margin-top:10px}
+    button.secondary{background:#e8eef5;color:#18334f}.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+    .muted{color:#65758a;font-size:13px}.status{font-size:13px;padding:8px 10px;border-radius:8px;background:#edf3f8}
+    .item{padding:12px 0;border-top:1px solid #e8edf3}.item strong{display:block}.item small{color:#65758a}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:700px){.grid{grid-template-columns:1fr}}
+    #token{max-width:560px}.hidden{display:none}
+  </style>
+</head>
+<body>
+<header class="top"><h1>MA Cloud Workspace</h1><p>Không gian làm việc đám mây độc lập với PC</p></header>
+<main>
+  <section>
+    <h2>Kết nối không gian</h2>
+    <label for="token">Mã truy cập quản trị</label>
+    <div class="row"><input id="token" type="password" autocomplete="off" placeholder="Nhập MA_ADMIN_TOKEN"><button id="connect">Kết nối</button></div>
+    <p id="status" class="status" role="status">Chưa kết nối. Mã truy cập chỉ được giữ trong bộ nhớ trang hiện tại.</p>
+  </section>
+  <div id="workspace" class="hidden">
+    <div class="grid">
+      <section>
+        <h2>📌 Giao việc cho MA</h2>
+        <label for="taskTitle">Tên công việc</label><input id="taskTitle" maxlength="200" placeholder="Ví dụ: Nghiên cứu một công cụ mã nguồn mở">
+        <label for="taskDescription">Mô tả</label><textarea id="taskDescription" maxlength="5000" placeholder="Mục tiêu và yêu cầu..."></textarea>
+        <button id="addTask">Lưu công việc</button>
+        <p class="muted">Phiên bản nền tảng hiện tại lưu hàng đợi; chưa tự thực thi tác vụ.</p>
+      </section>
+      <section>
+        <h2>🧠 Bộ nhớ đám mây</h2>
+        <label for="memoryCategory">Phân loại</label><input id="memoryCategory" maxlength="80" value="general">
+        <label for="memoryContent">Nội dung cần lưu</label><textarea id="memoryContent" maxlength="10000" placeholder="Thông tin hoặc tiến độ dự án..."></textarea>
+        <button id="saveMemory">Lưu bộ nhớ</button>
+      </section>
+    </div>
+    <div class="grid">
+      <section><div class="row"><h2>Danh sách công việc</h2><button class="secondary" id="refreshTasks">Làm mới</button></div><div id="tasks" class="muted">Chưa tải dữ liệu.</div></section>
+      <section><div class="row"><h2>Bộ nhớ đã lưu</h2><button class="secondary" id="refreshMemory">Làm mới</button></div><div id="memory" class="muted">Chưa tải dữ liệu.</div></section>
+    </div>
+  </div>
+</main>
+<script>
+(() => {
+  let token = "";
+  const $ = id => document.getElementById(id);
+  const status = message => $("status").textContent = message;
+  async function api(path, options = {}) {
+    const response = await fetch(path, {
+      ...options,
+      headers: { "content-type":"application/json", "authorization":`Bearer ${token}`, ...(options.headers || {}) }
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Request failed");
+    return data;
+  }
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  async function loadTasks() {
+    const data = await api("/api/tasks");
+    $("tasks").innerHTML = data.tasks.length ? data.tasks.map(x => `<div class="item"><strong>${esc(x.title)}</strong><small>${esc(x.status)} · ${esc(x.created_at)}</small><div>${esc(x.description)}</div></div>`).join("") : "Chưa có công việc.";
+  }
+  async function loadMemory() {
+    const data = await api("/api/memory");
+    $("memory").innerHTML = data.memory.length ? data.memory.map(x => `<div class="item"><strong>${esc(x.category)}</strong><small>${esc(x.created_at)}</small><div>${esc(x.content)}</div></div>`).join("") : "Chưa có dữ liệu bộ nhớ.";
+  }
+  $("connect").onclick = async () => {
+    token = $("token").value.trim();
+    try {
+      await api("/api/tasks");
+      $("workspace").classList.remove("hidden");
+      status("Đã kết nối MA Cloud Workspace.");
+      await Promise.all([loadTasks(),loadMemory()]);
+    } catch (e) { token = ""; $("workspace").classList.add("hidden"); status("Không thể kết nối: " + e.message); }
+  };
+  $("addTask").onclick = async () => {
+    try {
+      await api("/api/tasks",{method:"POST",body:JSON.stringify({title:$("taskTitle").value,description:$("taskDescription").value})});
+      $("taskTitle").value=""; $("taskDescription").value=""; await loadTasks(); status("Đã lưu công việc trên cloud.");
+    } catch(e) { status(e.message); }
+  };
+  $("saveMemory").onclick = async () => {
+    try {
+      await api("/api/memory",{method:"POST",body:JSON.stringify({category:$("memoryCategory").value,content:$("memoryContent").value})});
+      $("memoryContent").value=""; await loadMemory(); status("Đã lưu bộ nhớ trên cloud.");
+    } catch(e) { status(e.message); }
+  };
+  $("refreshTasks").onclick = () => loadTasks().catch(e=>status(e.message));
+  $("refreshMemory").onclick = () => loadMemory().catch(e=>status(e.message));
+})();
+</script>
+</body>
+</html>
