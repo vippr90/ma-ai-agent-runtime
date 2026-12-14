@@ -51,3 +51,16 @@ The current task status values include `queued`, `running`, `blocked`, `complete
 - The GitHub search smoke task remains queued until a subsequent scheduled execution.
 - The task engine and GitHub research Worker use existing Cloudflare Workers + D1 resources.
 - No paid service was enabled and no production schema mutation was performed during this audit.
+
+## Approval-ledger proposal added after this audit
+
+A separate additive proposal, `migrations/0003_task_approvals.sql`, now defines a `task_approvals` table. It binds each pending decision to a task, step, tool name, SHA-256 digest of the canonical input, and a hash of a one-time approval nonce. It stores decision status and expiry, not the raw nonce.
+
+The migration was tested against a disposable SQLite database using the live `tasks` column shape. The test passed for:
+- table creation and safe re-run;
+- insertion of a pending approval;
+- foreign-key enforcement for task IDs;
+- uniqueness of a task/step approval;
+- status and digest-length constraints.
+
+This is a schema proposal only. It has **not** been applied to production D1, and it does not by itself implement authenticated approval endpoints or executor-side verification. Those require separate code and API contract tests.
