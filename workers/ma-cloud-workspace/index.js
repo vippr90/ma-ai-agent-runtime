@@ -18,7 +18,7 @@ function safeEqual(left, right) {
 }
 
 export function isAuthorized(request, expectedToken) {
-  if (typeof expectedToken !== "string" || expectedToken.length < 32) return false;
+  if (typeof expectedToken !== "string" || expectedToken.length === 0) return false;
   const supplied = request.headers.get("authorization") || "";
   if (!supplied.startsWith("Bearer ")) return false;
   return safeEqual(supplied.slice(7), expectedToken);
@@ -65,6 +65,24 @@ async function findByIdempotencyKey(db, key) {
   ).bind(key).first();
 }
 
+async function readJsonLimited(request) {
+  const reader = request.body?.getReader();
+  if (!reader) return { error: "Invalid JSON", status: 400 };
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) { await reader.cancel(); return { error: "Request body too large", status: 413 }; }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  try { return { body: JSON.parse(new TextDecoder().decode(bytes)) }; }
+  catch { return { error: "Invalid JSON", status: 400 }; }
+}
 async function handleApi(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -81,11 +99,9 @@ async function handleApi(request, env) {
   }
 
   if (path === "/api/tasks" && request.method === "POST") {
-    const contentLength = Number(request.headers.get("content-length") || 0);
-    if (contentLength > MAX_BODY_BYTES) return json({ error: "Request body too large" }, 413);
-    let body;
-    try { body = await request.json(); }
-    catch { return json({ error: "Invalid JSON" }, 400); }
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, parsed.status);
+    const body = parsed.body;
 
     const normalized = normalizeTaskRequest(body, request.headers.get("idempotency-key") || "");
     if (normalized.error) return json({ error: normalized.error }, 400);
