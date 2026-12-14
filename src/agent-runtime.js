@@ -1,17 +1,31 @@
 import { PolicyDeniedError, StepLimitError } from "./errors.js";
 
 const now = () => new Date().toISOString();
+const canonical = (value) => {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+};
+async function inputDigest(input) {
+  const bytes = new TextEncoder().encode(canonical(input ?? {}));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
 
 export class AgentRuntime {
   #pending = new Map();
 
-  constructor({ tools, policy, maxSteps = 8, onEvent = () => {} }) {
+  constructor({ tools, policy, maxSteps = 8, onEvent = () => {}, verifyApproval = async () => false }) {
     if (!tools || !policy) throw new TypeError("tools and policy are required");
     if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new TypeError("maxSteps must be a positive integer");
+    if (typeof verifyApproval !== "function") throw new TypeError("verifyApproval must be a function");
     this.tools = tools;
     this.policy = policy;
     this.maxSteps = maxSteps;
     this.onEvent = onEvent;
+    // The verifier must authenticate and atomically consume a persisted, unexpired approval.
+    // Default-deny prevents caller-supplied { approved: true } objects from authorizing tools.
+    this.verifyApproval = verifyApproval;
   }
 
   async run({ taskId, steps } = {}) {
@@ -19,7 +33,6 @@ export class AgentRuntime {
     if (!Array.isArray(steps)) throw new TypeError("steps must be an array");
     if (steps.length > this.maxSteps) throw new StepLimitError(this.maxSteps);
     if (this.#pending.has(taskId)) throw new TypeError(`Task already awaits approval: ${taskId}`);
-
     const state = { taskId, steps, index: 0, results: [], audit: [] };
     this.#emit(state, { type: "task.started", stepCount: steps.length });
     return this.#continue(state);
@@ -50,24 +63,31 @@ export class AgentRuntime {
       const index = state.index;
       const step = state.steps[index];
       const tool = this.tools.get(step.tool);
-      const decision = this.policy.evaluate(tool, { taskId: state.taskId, approval });
+      const digest = await inputDigest(step.input ?? {});
+      let verifiedApproval;
+      if (approval) {
+        verifiedApproval = await this.verifyApproval(approval, {
+          taskId: state.taskId, step: index + 1, toolName: tool.name, inputDigest: digest
+        });
+      }
+      const scopedApproval = verifiedApproval === true ? {
+        verified: true, taskId: state.taskId, step: index + 1, toolName: tool.name, inputDigest: digest
+      } : undefined;
+      const decision = this.policy.evaluate(tool, {
+        taskId: state.taskId, step: index + 1, inputDigest: digest, approval: scopedApproval
+      });
       this.#emit(state, {
-        type: "policy.evaluated",
-        step: index + 1,
-        tool: tool.name,
-        decision: decision.decision,
-        reason: decision.reason
+        type: "policy.evaluated", step: index + 1, tool: tool.name,
+        inputDigest: digest, decision: decision.decision, reason: decision.reason
       });
 
       if (decision.decision === "confirm") {
         this.#pending.set(state.taskId, state);
-        this.#emit(state, { type: "task.awaiting_approval", step: index + 1, tool: tool.name });
+        this.#emit(state, { type: "task.awaiting_approval", step: index + 1, tool: tool.name, inputDigest: digest });
         return {
-          status: "awaiting_approval",
-          taskId: state.taskId,
-          results: [...state.results],
-          audit: [...state.audit],
-          pending: { step: index + 1, tool: tool.name, reason: decision.reason }
+          status: "awaiting_approval", taskId: state.taskId,
+          results: [...state.results], audit: [...state.audit],
+          pending: { step: index + 1, tool: tool.name, inputDigest: digest, reason: decision.reason }
         };
       }
       if (decision.decision !== "allow") {
@@ -82,29 +102,19 @@ export class AgentRuntime {
         state.results.push({ step: index + 1, tool: tool.name, output });
         this.#emit(state, { type: "tool.completed", step: index + 1, tool: tool.name });
         state.index += 1;
-        // Approval is deliberately single-use: it cannot authorize later steps.
-        approval = undefined;
+        approval = undefined; // approvals are single-use and bound to one exact input digest
       } catch (error) {
         this.#pending.delete(state.taskId);
         this.#emit(state, { type: "tool.failed", step: index + 1, tool: tool.name, error: error.message });
         this.#emit(state, { type: "task.failed", step: index + 1 });
         return {
-          status: "failed",
-          taskId: state.taskId,
-          results: [...state.results],
-          audit: [...state.audit],
+          status: "failed", taskId: state.taskId, results: [...state.results], audit: [...state.audit],
           error: { name: error.name, message: error.message }
         };
       }
     }
-
     this.#pending.delete(state.taskId);
     this.#emit(state, { type: "task.completed", resultCount: state.results.length });
-    return {
-      status: "completed",
-      taskId: state.taskId,
-      results: [...state.results],
-      audit: [...state.audit]
-    };
+    return { status: "completed", taskId: state.taskId, results: [...state.results], audit: [...state.audit] };
   }
 }
