@@ -1,0 +1,156 @@
+const TASK_TYPES = new Set(["health_check", "github_search"]);
+const MAX_BODY_BYTES = 16 * 1024;
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+});
+const now = () => new Date().toISOString();
+const uuid = () => crypto.randomUUID();
+
+function safeEqual(left, right) {
+  const a = new TextEncoder().encode(String(left));
+  const b = new TextEncoder().encode(String(right));
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) diff |= (a[i] || 0) ^ (b[i] || 0);
+  return diff === 0;
+}
+
+export function isAuthorized(request, expectedToken) {
+  if (typeof expectedToken !== "string" || expectedToken.length < 32) return false;
+  const supplied = request.headers.get("authorization") || "";
+  if (!supplied.startsWith("Bearer ")) return false;
+  return safeEqual(supplied.slice(7), expectedToken);
+}
+
+export function normalizeTaskRequest(body, idempotencyHeader = "") {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { error: "Request body must be a JSON object" };
+  }
+  const type = typeof body.type === "string" ? body.type.trim() : "";
+  if (!TASK_TYPES.has(type)) {
+    return { error: "Unsupported task type. Allowed types: health_check, github_search" };
+  }
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
+  if (!title) return { error: "A task title is required" };
+
+  const description = typeof body.description === "string" ? body.description.trim().slice(0, 5000) : "";
+  const payload = { type };
+  if (type === "github_search") {
+    const query = typeof body.query === "string" ? body.query.trim().slice(0, 100) : "";
+    if (query.length < 3) return { error: "github_search requires query with at least 3 characters" };
+    payload.query = query;
+  } else if (body.query !== undefined) {
+    return { error: "health_check does not accept a query" };
+  }
+
+  const rawKey = idempotencyHeader || body.idempotency_key || "";
+  if (typeof rawKey !== "string" || rawKey.length > 128 || (rawKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(rawKey))) {
+    return { error: "idempotency_key must be 8-128 safe characters" };
+  }
+  return { value: { title, description, type, payload, idempotencyKey: rawKey || null } };
+}
+
+async function recordEvent(env, type, detail = "") {
+  await env.DB.prepare(
+    "INSERT INTO events (id, event_type, detail, created_at) VALUES (?, ?, ?, ?)"
+  ).bind(uuid(), type, String(detail).slice(0, 2000), now()).run();
+}
+
+async function findByIdempotencyKey(db, key) {
+  if (!key) return null;
+  return db.prepare(
+    "SELECT id, title, description, status, payload_json, created_at FROM tasks WHERE idempotency_key = ?"
+  ).bind(key).first();
+}
+
+async function handleApi(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  if (path === "/api/health" && request.method === "GET") {
+    return json({ ok: true, service: "ma-cloud-workspace", timestamp: now() });
+  }
+  if (!isAuthorized(request, env.MA_ADMIN_TOKEN)) return json({ error: "Unauthorized" }, 401);
+
+  if (path === "/api/tasks" && request.method === "GET") {
+    const result = await env.DB.prepare(
+      "SELECT id, title, description, status, payload_json, result_json, attempt_count, max_attempts, last_error, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 100"
+    ).all();
+    return json({ tasks: result.results || [] });
+  }
+
+  if (path === "/api/tasks" && request.method === "POST") {
+    const contentLength = Number(request.headers.get("content-length") || 0);
+    if (contentLength > MAX_BODY_BYTES) return json({ error: "Request body too large" }, 413);
+    let body;
+    try { body = await request.json(); }
+    catch { return json({ error: "Invalid JSON" }, 400); }
+
+    const normalized = normalizeTaskRequest(body, request.headers.get("idempotency-key") || "");
+    if (normalized.error) return json({ error: normalized.error }, 400);
+    const input = normalized.value;
+
+    const existing = await findByIdempotencyKey(env.DB, input.idempotencyKey);
+    if (existing) return json({ task: existing, idempotent_replay: true }, 200);
+
+    const timestamp = now();
+    const taskId = uuid();
+    try {
+      await env.DB.prepare(
+        "INSERT INTO tasks (id, title, description, status, created_at, updated_at, idempotency_key, payload_json, max_attempts) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, 5)"
+      ).bind(taskId, input.title, input.description, timestamp, timestamp, input.idempotencyKey, JSON.stringify(input.payload)).run();
+    } catch (error) {
+      // A concurrent request may win the unique idempotency-key index.
+      const raced = await findByIdempotencyKey(env.DB, input.idempotencyKey);
+      if (raced) return json({ task: raced, idempotent_replay: true }, 200);
+      throw error;
+    }
+    await recordEvent(env, "task.queued", JSON.stringify({ taskId, type: input.type }));
+    return json({
+      task: {
+        id: taskId, title: input.title, description: input.description,
+        status: "queued", payload_json: JSON.stringify(input.payload), created_at: timestamp
+      },
+      idempotent_replay: false
+    }, 201);
+  }
+
+  if (path === "/api/memory" && request.method === "GET") {
+    const result = await env.DB.prepare(
+      "SELECT id, category, content, created_at FROM memory ORDER BY created_at DESC LIMIT 100"
+    ).all();
+    return json({ memory: result.results || [] });
+  }
+  if (path === "/api/memory" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); }
+    catch { return json({ error: "Invalid JSON" }, 400); }
+    const content = typeof body.content === "string" ? body.content.trim().slice(0, 10000) : "";
+    const category = typeof body.category === "string" ? body.category.trim().slice(0, 80) : "general";
+    if (!content) return json({ error: "Memory content is required" }, 400);
+    const memoryId = uuid();
+    const timestamp = now();
+    await env.DB.prepare(
+      "INSERT INTO memory (id, category, content, created_at) VALUES (?, ?, ?, ?)"
+    ).bind(memoryId, category || "general", content, timestamp).run();
+    await recordEvent(env, "memory.saved", memoryId);
+    return json({ memory: { id: memoryId, category: category || "general", content, created_at: timestamp } }, 201);
+  }
+  return json({ error: "Not found" }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    try { return await handleApi(request, env); }
+    catch (error) {
+      console.error("MA Cloud API error", error);
+      return json({ error: "Internal server error" }, 500);
+    }
+  },
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(recordEvent(env, "scheduler.heartbeat", controller.cron));
+  }
+};
