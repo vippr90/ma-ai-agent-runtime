@@ -8,6 +8,17 @@ function makeTools(counter = { value: 0 }) {
   tools.register({ name: "danger", execute: () => "should not run" });
   return tools;
 }
+const verifyApproval = async (token, scope) =>
+  token?.taskId === scope.taskId &&
+  token?.step === scope.step &&
+  token?.toolName === scope.toolName &&
+  token?.inputDigest === scope.inputDigest;
+const approvalFor = (pending) => ({
+  taskId: pending.taskId,
+  step: pending.pending.step,
+  toolName: pending.pending.tool,
+  inputDigest: pending.pending.inputDigest
+});
 
 test("open policy executes a registered tool and records an audit trail", async () => {
   const runtime = new AgentRuntime({ tools: makeTools(), policy: new PolicyEngine({ mode: "open" }) });
@@ -17,30 +28,30 @@ test("open policy executes a registered tool and records an audit trail", async 
   assert.ok(result.audit.some(e => e.type === "tool.completed"));
 });
 
-test("confirm policy pauses and resumes with matching approval", async () => {
+test("confirm policy pauses and resumes with exact-scope verified approval", async () => {
   const counter = { value: 0 };
-  const runtime = new AgentRuntime({ tools: makeTools(counter), policy: new PolicyEngine({ mode: "confirm" }) });
+  const runtime = new AgentRuntime({ tools: makeTools(counter), policy: new PolicyEngine({ mode: "confirm" }), verifyApproval });
   const pending = await runtime.run({ taskId: "t-2", steps: [{ tool: "add", input: { a: 1, b: 1 } }] });
   assert.equal(pending.status, "awaiting_approval");
   assert.equal(counter.value, 0);
-  const approved = await runtime.resume("t-2", { taskId: "t-2", toolName: "add", approved: true });
+  const approved = await runtime.resume("t-2", approvalFor(pending));
   assert.equal(approved.status, "completed");
   assert.equal(counter.value, 1);
 });
 
 test("resume never replays completed earlier steps after a later approval gate", async () => {
   const counter = { value: 0 };
-  const runtime = new AgentRuntime({ tools: makeTools(counter), policy: new PolicyEngine({ mode: "confirm" }) });
+  const runtime = new AgentRuntime({ tools: makeTools(counter), policy: new PolicyEngine({ mode: "confirm" }), verifyApproval });
   const steps = [
     { tool: "add", input: { a: 1, b: 2 } },
     { tool: "add", input: { a: 3, b: 4 } }
   ];
   const firstPause = await runtime.run({ taskId: "t-resume", steps });
   assert.equal(firstPause.status, "awaiting_approval");
-  const afterFirstApproval = await runtime.resume("t-resume", { taskId: "t-resume", toolName: "add", approved: true });
+  const afterFirstApproval = await runtime.resume("t-resume", approvalFor(firstPause));
   assert.equal(afterFirstApproval.status, "awaiting_approval");
   assert.equal(counter.value, 1);
-  const completed = await runtime.resume("t-resume", { taskId: "t-resume", toolName: "add", approved: true });
+  const completed = await runtime.resume("t-resume", approvalFor(afterFirstApproval));
   assert.equal(completed.status, "completed");
   assert.equal(counter.value, 2);
   assert.deepEqual(completed.results.map(item => item.output), [3, 7]);
