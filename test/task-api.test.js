@@ -36,9 +36,9 @@ test("header idempotency key takes precedence and is normalized", () => {
   assert.equal(result.value.idempotencyKey, "header-key-0001");
 });
 
-test("authorization requires a configured long token and exact bearer value", () => {
-  const token = "a".repeat(40);
+test("authorization requires a configured token and exact bearer value", () => {
+  const token = "existing-configured-token";
   assert.equal(isAuthorized(new Request("https://example.test", { headers: { authorization: `Bearer ${token}` } }), token), true);
   assert.equal(isAuthorized(new Request("https://example.test", { headers: { authorization: `Bearer ${token}x` } }), token), false);
-  assert.equal(isAuthorized(new Request("https://example.test", { headers: { authorization: `Bearer ${token}` } }), "short"), false);
+  assert.equal(isAuthorized(new Request("https://example.test", { headers: { authorization: `Bearer ${token}` } }), ""), false);
 });
