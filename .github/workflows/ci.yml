@@ -21,3 +21,4 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
       - run: node --test
+      - run: python scripts/validate-d1-migrations.py
