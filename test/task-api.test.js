@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { normalizeTaskRequest, isAuthorized } from "../workers/ma-cloud-workspace/index.js";
+
+test("accepts health_check with an explicit executor type", () => {
+  const result = normalizeTaskRequest({ type: "health_check", title: "Check D1" });
+  assert.deepEqual(result.value.payload, { type: "health_check" });
+});
+
+test("accepts github_search only with a valid query", () => {
+  const result = normalizeTaskRequest({ type: "github_search", title: "Find agents", query: "cloudflare agents" });
+  assert.deepEqual(result.value.payload, { type: "github_search", query: "cloudflare agents" });
+});
+
+test("rejects missing and unsupported task types", () => {
+  assert.match(normalizeTaskRequest({ title: "No type" }).error, /Unsupported task type/);
+  assert.match(normalizeTaskRequest({ type: "arbitrary_code", title: "Run code" }).error, /Unsupported task type/);
+});
+
+test("rejects malformed github_search payloads", () => {
+  assert.match(normalizeTaskRequest({ type: "github_search", title: "Search", query: "x" }).error, /at least 3/);
+  assert.match(normalizeTaskRequest({ type: "health_check", title: "Health", query: "unexpected" }).error, /does not accept/);
+});
+
+test("validates title, body shape and idempotency key", () => {
+  assert.match(normalizeTaskRequest({ type: "health_check" }).error, /title/);
+  assert.match(normalizeTaskRequest([]).error, /JSON object/);
+  assert.match(normalizeTaskRequest({ type: "health_check", title: "OK", idempotency_key: "bad key" }).error, /idempotency_key/);
+});
+
+test("header idempotency key takes precedence and is normalized", () => {
+  const result = normalizeTaskRequest(
+    { type: "health_check", title: "OK", idempotency_key: "body-key-0001" },
+    "header-key-0001"
+  );
+  assert.equal(result.value.idempotencyKey, "header-key-0001");
+});
+
+test("authorization requires a configured long token and exact bearer value", () => {
+  const token = "a".repeat(40);
+  assert.equal(isAuthorized(new Request("https://example.test", { headers: { authorization: `Bearer ${token}` } }), token), true);
+  assert.equal(isAuthorized(new Request("https://example.test", { headers: { authorization: `Bearer ${token}x` } }), token), false);
+  assert.equal(isAuthorized(new Request("https://example.test", { headers: { authorization: `Bearer ${token}` } }), "short"), false);
+});
