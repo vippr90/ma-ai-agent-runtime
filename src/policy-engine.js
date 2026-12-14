@@ -15,10 +15,14 @@ export class PolicyEngine {
       return { decision: "deny", reason: "Tool is not on the restricted-mode allowlist" };
     }
     const needsApproval = this.mode === "confirm" || this.requireApprovalFor.has(tool.name);
-    const approved = context.approval?.toolName === tool.name &&
-      context.approval?.approved === true &&
-      context.approval?.taskId === context.taskId;
-    if (needsApproval && !approved) return { decision: "confirm", reason: "Explicit approval is required" };
+    const approval = context.approval;
+    const approved = approval?.verified === true &&
+      approval?.toolName === tool.name &&
+      approval?.taskId === context.taskId &&
+      approval?.step === context.step &&
+      approval?.inputDigest === context.inputDigest &&
+      typeof context.inputDigest === "string" && /^[a-f0-9]{64}$/.test(context.inputDigest);
+    if (needsApproval && !approved) return { decision: "confirm", reason: "A verified, unexpired approval for this exact task, step, tool and input is required" };
     return { decision: "allow", reason: "Policy permits execution" };
   }
 
