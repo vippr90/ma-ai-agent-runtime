@@ -26,7 +26,8 @@ jobs:
   render:
     name: Blender 3D to H.264 MP4
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Cloud Blender renders are CPU-intensive; leave enough room for encoding and artifact upload.
+    timeout-minutes: 60
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -46,11 +47,14 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "push" ]]; then
-            echo "frames=48" >> "$GITHUB_OUTPUT"
+            echo "frames=24" >> "$GITHUB_OUTPUT"
+            echo "quality=preview" >> "$GITHUB_OUTPUT"
           elif [[ "$REQUESTED_PROFILE" == "production" ]]; then
             echo "frames=240" >> "$GITHUB_OUTPUT"
+            echo "quality=production" >> "$GITHUB_OUTPUT"
           else
-            echo "frames=96" >> "$GITHUB_OUTPUT"
+            echo "frames=24" >> "$GITHUB_OUTPUT"
+            echo "quality=preview" >> "$GITHUB_OUTPUT"
           fi
       - name: Render procedural 3D scene
         run: |
@@ -58,6 +62,7 @@ jobs:
           blender --background --threads 2 --python cinema/blender/scene.py -- \
             --output "$PWD/output/ma-cinema.mp4" \
             --frames "${{ steps.profile.outputs.frames }}" \
+            --quality "${{ steps.profile.outputs.quality }}" \
             --fps 24
       - name: Validate MP4
         run: |
