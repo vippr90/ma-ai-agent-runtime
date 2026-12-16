@@ -1,0 +1,71 @@
+name: MA Cinema Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Render profile
+        required: true
+        default: preview
+        type: choice
+        options: [preview, production]
+  pull_request:
+    paths: ['cinema/**', '.github/workflows/cinema-render.yml']
+  push:
+    branches: [main]
+    paths: ['cinema/**', '.github/workflows/cinema-render.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ma-cinema-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    name: Blender 3D to H.264 MP4
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Install cloud runner tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes blender ffmpeg
+      - name: Select render profile
+        id: profile
+        shell: bash
+        env:
+          REQUESTED_PROFILE: ${{ inputs.profile || 'preview' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "push" ]]; then
+            echo "frames=48" >> "$GITHUB_OUTPUT"
+          elif [[ "$REQUESTED_PROFILE" == "production" ]]; then
+            echo "frames=240" >> "$GITHUB_OUTPUT"
+          else
+            echo "frames=96" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Render procedural 3D scene
+        run: |
+          mkdir -p output
+          blender --background --threads 2 --python cinema/blender/scene.py -- \
+            --output "$PWD/output/ma-cinema.mp4" \
+            --frames "${{ steps.profile.outputs.frames }}" \
+            --fps 24
+      - name: Validate MP4
+        run: |
+          test -s output/ma-cinema.mp4
+          ffprobe -v error -select_streams v:0 \
+            -show_entries stream=codec_name,width,height,r_frame_rate \
+            -show_entries format=duration,size \
+            -of json output/ma-cinema.mp4
+      - name: Upload MP4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ma-cinema-mp4
+          path: output/ma-cinema.mp4
+          if-no-files-found: error
+          retention-days: 7
