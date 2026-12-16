@@ -20,7 +20,8 @@ permissions:
 
 concurrency:
   group: ma-cinema-${{ github.ref }}
-  cancel-in-progress: true
+  # Do not terminate a cloud render just because another commit lands.
+  cancel-in-progress: false
 
 jobs:
   render:
