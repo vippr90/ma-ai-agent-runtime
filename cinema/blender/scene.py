@@ -57,8 +57,8 @@ def main():
     scene.render.engine = 'BLENDER_EEVEE'
     scene.render.resolution_x = 1280
     scene.render.resolution_y = 720
-    # Preview renders trade some pixel detail for a much shorter cloud-run time.
-    scene.render.resolution_percentage = 50 if args.quality == 'preview' else 100
+    # Keep preview at full HD-ready 720p; reduce samples rather than resolution.
+    scene.render.resolution_percentage = 100
     if hasattr(scene, 'eevee') and hasattr(scene.eevee, 'taa_render_samples'):
         scene.eevee.taa_render_samples = 12 if args.quality == 'preview' else 64
     scene.render.fps = args.fps
