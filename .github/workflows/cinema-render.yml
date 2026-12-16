@@ -48,13 +48,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "push" ]]; then
-            echo "frames=24" >> "$GITHUB_OUTPUT"
+            echo "frames=120" >> "$GITHUB_OUTPUT"
             echo "quality=preview" >> "$GITHUB_OUTPUT"
           elif [[ "$REQUESTED_PROFILE" == "production" ]]; then
             echo "frames=240" >> "$GITHUB_OUTPUT"
             echo "quality=production" >> "$GITHUB_OUTPUT"
           else
-            echo "frames=24" >> "$GITHUB_OUTPUT"
+            echo "frames=120" >> "$GITHUB_OUTPUT"
             echo "quality=preview" >> "$GITHUB_OUTPUT"
           fi
       - name: Render procedural 3D scene
@@ -68,10 +68,11 @@ jobs:
       - name: Validate MP4
         run: |
           test -s output/ma-cinema.mp4
-          ffprobe -v error -select_streams v:0 \
-            -show_entries stream=codec_name,width,height,r_frame_rate \
-            -show_entries format=duration,size \
-            -of json output/ma-cinema.mp4
+          probe=$(ffprobe -v error -select_streams v:0 \\
+            -show_entries stream=codec_name,width,height,r_frame_rate \\
+            -show_entries format=duration,size -of json output/ma-cinema.mp4)
+          echo "$probe"
+          python3 -c 'import json,sys; d=json.loads(sys.argv[1]); s=d["streams"][0]; duration=float(d["format"]["duration"]); assert s["codec_name"] == "h264", s; assert (s["width"],s["height"]) == (1280,720), s; assert s["r_frame_rate"] == "24/1", s; assert duration >= 4.9, duration; print("Validated: H.264 1280x720 24fps, at least 5 seconds")' "$probe"
       - name: Upload MP4 artifact
         uses: actions/upload-artifact@v4
         with:
