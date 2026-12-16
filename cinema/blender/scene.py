@@ -14,6 +14,7 @@ def arguments():
     parser.add_argument('--output', default='/tmp/ma-cinema.mp4')
     parser.add_argument('--frames', type=int, default=96)
     parser.add_argument('--fps', type=int, default=24)
+    parser.add_argument('--quality', choices=('preview', 'production'), default='preview')
     args = parser.parse_args(argv)
     if args.frames < 24 or args.frames > 600:
         raise SystemExit('frames must be between 24 and 600')
@@ -56,7 +57,10 @@ def main():
     scene.render.engine = 'BLENDER_EEVEE'
     scene.render.resolution_x = 1280
     scene.render.resolution_y = 720
-    scene.render.resolution_percentage = 100
+    # Preview renders trade some pixel detail for a much shorter cloud-run time.
+    scene.render.resolution_percentage = 50 if args.quality == 'preview' else 100
+    if hasattr(scene, 'eevee') and hasattr(scene.eevee, 'taa_render_samples'):
+        scene.eevee.taa_render_samples = 12 if args.quality == 'preview' else 64
     scene.render.fps = args.fps
     scene.frame_start = 1
     scene.frame_end = args.frames
