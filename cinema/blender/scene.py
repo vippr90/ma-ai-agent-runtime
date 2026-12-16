@@ -138,11 +138,9 @@ def main():
     add_area('Rim | amber', (-4, 1, 2), 950, (1.0, 0.32, 0.08), 3)
     add_area('Fill | blue', (4, 2, 1), 800, (0.12, 0.32, 1.0), 3)
 
-    for obj in (ring, core, camera):
-        if obj.animation_data and obj.animation_data.action:
-            for curve in obj.animation_data.action.fcurves:
-                for key in curve.keyframe_points:
-                    key.interpolation = 'BEZIER'
+    # Blender's default keyframe interpolation is Bezier. Avoid legacy
+    # Action.fcurves access: Blender 5.0 uses layered/slotted Actions.
+
     scene.frame_set(1)
     bpy.ops.render.render(animation=True)
     print('MA_CINEMA_OUTPUT=' + os.path.abspath(args.output))
