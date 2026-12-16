@@ -1,0 +1,82 @@
+name: MA Cinema Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Render profile
+        required: true
+        default: preview
+        type: choice
+        options: [preview, production]
+  pull_request:
+    paths: ['cinema/**', '.github/workflows/cinema-render.yml']
+  push:
+    branches: [main]
+    paths: ['cinema/**', '.github/workflows/cinema-render.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ma-cinema-${{ github.ref }}
+  # Do not terminate a cloud render just because another commit lands.
+  cancel-in-progress: false
+
+jobs:
+  render:
+    name: Blender 3D to H.264 MP4
+    runs-on: ubuntu-latest
+    # Cloud Blender renders are CPU-intensive; leave enough room for encoding and artifact upload.
+    timeout-minutes: 60
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Install cloud runner tools
+        run: |
+          # GitHub-hosted runner images may include a Microsoft apt feed that
+          # intermittently returns 403. This ephemeral job only needs Ubuntu
+          # packages, so disable that unrelated feed before updating apt.
+          sudo grep -rl "packages.microsoft.com" /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install --yes blender ffmpeg libegl1 libgl1
+      - name: Select render profile
+        id: profile
+        shell: bash
+        env:
+          REQUESTED_PROFILE: ${{ inputs.profile || 'preview' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "push" ]]; then
+            echo "frames=120" >> "$GITHUB_OUTPUT"
+            echo "quality=preview" >> "$GITHUB_OUTPUT"
+          elif [[ "$REQUESTED_PROFILE" == "production" ]]; then
+            echo "frames=240" >> "$GITHUB_OUTPUT"
+            echo "quality=production" >> "$GITHUB_OUTPUT"
+          else
+            echo "frames=120" >> "$GITHUB_OUTPUT"
+            echo "quality=preview" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Render procedural 3D scene
+        run: |
+          mkdir -p output
+          blender --background --threads 2 --python cinema/blender/scene.py -- \
+            --output "$PWD/output/ma-cinema.mp4" \
+            --frames "${{ steps.profile.outputs.frames }}" \
+            --quality "${{ steps.profile.outputs.quality }}" \
+            --fps 24
+      - name: Validate MP4
+        run: |
+          test -s output/ma-cinema.mp4
+          probe=$(ffprobe -v error -select_streams v:0 \
+            -show_entries stream=codec_name,width,height,r_frame_rate \
+            -show_entries format=duration,size -of json output/ma-cinema.mp4)
+          echo "$probe"
+          python3 -c 'import json,sys; d=json.loads(sys.argv[1]); s=d["streams"][0]; duration=float(d["format"]["duration"]); assert s["codec_name"] == "h264", s; assert (s["width"],s["height"]) == (1280,720), s; assert s["r_frame_rate"] == "24/1", s; assert duration >= 4.9, duration; print("Validated: H.264 1280x720 24fps, at least 5 seconds")' "$probe"
+      - name: Upload MP4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ma-cinema-mp4
+          path: output/ma-cinema.mp4
+          if-no-files-found: error
+          retention-days: 7
