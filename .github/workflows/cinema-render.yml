@@ -32,6 +32,10 @@ jobs:
         uses: actions/checkout@v4
       - name: Install cloud runner tools
         run: |
+          # GitHub-hosted runner images may include a Microsoft apt feed that
+          # intermittently returns 403. This ephemeral job only needs Ubuntu
+          # packages, so disable that unrelated feed before updating apt.
+          sudo grep -rl "packages.microsoft.com" /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install --yes blender ffmpeg
       - name: Select render profile
