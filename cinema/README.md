@@ -6,6 +6,7 @@ Cloud-only cinematic rendering capability for MA Core. This first vertical slice
 - Procedural 3D scene generation (no downloaded scene assets).
 - Headless Blender rendering on GitHub Actions.
 - Runner package setup isolates Ubuntu apt sources from unrelated third-party feeds.
+- The headless runner installs EGL/OpenGL runtime libraries required by Blender.
 - H.264 MP4 encoding and validation with FFprobe.
 - Artifact upload to GitHub Actions (7-day retention).
 - No PC, self-hosted runner, paid API, cloud billing, or external credential required.
