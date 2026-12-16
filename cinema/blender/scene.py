@@ -60,6 +60,9 @@ def main():
     scene.render.fps = args.fps
     scene.frame_start = 1
     scene.frame_end = args.frames
+    # Blender 5.0 filters file formats by media type; select VIDEO first.
+    if hasattr(scene.render.image_settings, 'media_type'):
+        scene.render.image_settings.media_type = 'VIDEO'
     scene.render.image_settings.color_mode = 'RGB'
     scene.render.image_settings.file_format = 'FFMPEG'
     scene.render.ffmpeg.format = 'MPEG4'
