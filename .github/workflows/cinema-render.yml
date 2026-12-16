@@ -37,7 +37,7 @@ jobs:
           # packages, so disable that unrelated feed before updating apt.
           sudo grep -rl "packages.microsoft.com" /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
-          sudo apt-get install --yes blender ffmpeg
+          sudo apt-get install --yes blender ffmpeg libegl1 libgl1
       - name: Select render profile
         id: profile
         shell: bash
