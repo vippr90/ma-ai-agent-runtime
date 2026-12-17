@@ -11,7 +11,9 @@ export class D1SkillSecurityStore {
     const row = await this.db.prepare(
       "SELECT status FROM skill_security_state WHERE skill_id=?"
     ).bind(skillId).first();
-    return row?.status === "quarantined" || row?.status === "revoked";
+    // Only an explicit active record is eligible. Unknown/corrupt states
+    // fail closed instead of accidentally granting a Skill another chance.
+    return row ? row.status !== "active" : false;
   }
 
   async get(skillId) {
