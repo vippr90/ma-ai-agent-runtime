@@ -10,11 +10,12 @@ export class AgentRuntime {
   #pending = new Map();
   #running = new Set();
 
-  constructor({ tools, policy, maxSteps = 8, onEvent = () => {}, verifyApproval = async () => false, authorizeTool = async () => false }) {
+  constructor({ tools, policy, maxSteps = 8, onEvent = () => {}, verifyApproval = async () => false, authorizeTool = async () => false, workerRole = null }) {
     if (!tools || !policy) throw new TypeError("tools and policy are required");
     if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new TypeError("maxSteps must be a positive integer");
     if (typeof verifyApproval !== "function") throw new TypeError("verifyApproval must be a function");
     if (typeof authorizeTool !== "function") throw new TypeError("authorizeTool must be a function");
+    if (workerRole !== null && (typeof workerRole !== "string" || !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(workerRole))) throw new TypeError("workerRole must be a valid role identifier");
     this.tools = tools;
     this.policy = policy;
     this.maxSteps = maxSteps;
@@ -24,6 +25,7 @@ export class AgentRuntime {
     this.verifyApproval = verifyApproval;
     // Skill-originated tool calls require a separate, host-owned capability decision.
     this.authorizeTool = authorizeTool;
+    this.workerRole = workerRole;
   }
 
   async run({ taskId, steps } = {}) {
@@ -96,11 +98,17 @@ export class AgentRuntime {
       const step = state.steps[index];
       const tool = this.tools.get(step.tool);
       if (step.skillId !== undefined) {
-        const authorized = await this.authorizeTool({
-          skillId: step.skillId, toolName: tool.name, taskId: state.taskId,
-          step: index + 1, input: structuredClone(step.input ?? {})
-        });
-        if (authorized !== true) {
+        let authorized = false;
+        try {
+          authorized = await this.authorizeTool({
+            skillId: step.skillId, toolName: tool.name, workerRole: this.workerRole,
+            taskId: state.taskId, step: index + 1,
+            input: structuredClone(step.input ?? {})
+          }) === true;
+        } catch {
+          authorized = false;
+        }
+        if (!authorized) {
           this.#pending.delete(state.taskId);
           this.#emit(state, { type: "skill.capability_denied", step: index + 1, tool: tool.name, skillId: step.skillId });
           throw new PolicyDeniedError(tool.name, "Skill capability is not explicitly allowed by the host");
