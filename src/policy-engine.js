@@ -9,16 +9,26 @@ export class PolicyEngine {
     this.requireApprovalFor = new Set(requireApprovalFor);
   }
 
+  requiresApproval(toolName) {
+    if (this.deny.has(toolName)) return false;
+    if (this.mode === "restricted" && !this.allow.has(toolName)) return false;
+    return this.mode === "confirm" || this.requireApprovalFor.has(toolName);
+  }
+
   evaluate(tool, context = {}) {
     if (this.deny.has(tool.name)) return { decision: "deny", reason: "Tool is explicitly denied" };
     if (this.mode === "restricted" && !this.allow.has(tool.name)) {
       return { decision: "deny", reason: "Tool is not on the restricted-mode allowlist" };
     }
     const needsApproval = this.mode === "confirm" || this.requireApprovalFor.has(tool.name);
-    const approved = context.approval?.toolName === tool.name &&
-      context.approval?.approved === true &&
-      context.approval?.taskId === context.taskId;
-    if (needsApproval && !approved) return { decision: "confirm", reason: "Explicit approval is required" };
+    const approval = context.approval;
+    const approved = approval?.verified === true &&
+      approval?.toolName === tool.name &&
+      approval?.taskId === context.taskId &&
+      approval?.step === context.step &&
+      approval?.inputDigest === context.inputDigest &&
+      typeof context.inputDigest === "string" && /^[a-f0-9]{64}$/.test(context.inputDigest);
+    if (needsApproval && !approved) return { decision: "confirm", reason: "A verified, unexpired approval for this exact task, step, tool and input is required" };
     return { decision: "allow", reason: "Policy permits execution" };
   }
 

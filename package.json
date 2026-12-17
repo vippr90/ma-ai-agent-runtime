@@ -4,9 +4,25 @@
   "description": "A provider-neutral, policy-governed runtime for tool-using AI agents.",
   "type": "module",
   "main": "./src/index.js",
-  "exports": { ".": "./src/index.js" },
-  "scripts": { "test": "node --test", "example": "node examples/basic-agent.js" },
-  "engines": { "node": ">=20" },
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "example": "node examples/basic-agent.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "license": "MIT",
-  "keywords": ["ai", "agents", "orchestration", "tool-runtime", "policy"]
+  "keywords": [
+    "ai",
+    "agents",
+    "orchestration",
+    "tool-runtime",
+    "policy"
+  ],
+  "dependencies": {
+    "ma-ai-skill-registry": "github:vippr90/ma-ai-skill-registry#b79199fabb1efabd5b54cc32983ff8a6a6c1d4d0"
+  }
 }

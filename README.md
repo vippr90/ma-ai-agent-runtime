@@ -115,3 +115,52 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Never commit API keys, access tokens, personal data, or production secrets.
+
+
+## Skill lifecycle controller
+
+`SkillLifecycleController` is the single runtime orchestration boundary for Skill authorization and lifecycle transitions. It composes the Cloud Skill Registry, persistent security store, Worker capability policy and isolation monitor.
+
+- `authorize({ skillId, toolName, workerRole })` checks persistent revocation/quarantine first, then isolate-local quarantine, verified Registry loading and the exact Worker-role/tool mapping.
+- `enable(skillId, { trust: true, expectedDigest, acceptFindings? })` requires explicit human trust and a matching reviewed SHA-256 digest.
+- `quarantine(skillId, reason?)` and `revoke(skillId, reason?)` persist the deny state before attempting to disable the Registry descriptor. A Registry outage therefore cannot make a blocked Skill eligible for authorization.
+- `restoreAfterReview(skillId, { reviewed: true })` requires current integrity verification and a non-blocking static evaluation. It clears the security block but deliberately leaves the Skill disabled; a separate digest-bound enable decision is still required.
+
+The controller coordinates existing components rather than replacing their responsibilities: the Registry owns package/trust metadata, the security store owns durable deny state, the monitor owns violation thresholds and immediate isolate-local quarantine, and the Worker policy owns capability-to-tool authorization. Skill instructions are never executed by this controller.
+
+
+### Lifecycle fail-closed guarantees
+
+The lifecycle authorization path checks the persistent deny state both before and after Registry loading. This second check narrows the race where a Skill is quarantined or revoked while its package is being resolved. A failed persistent-state read denies authorization; monitoring failures cannot turn that denial into an allow.
+
+The isolation monitor treats failure to persist a security event as a security incident: it quarantines the Skill in the current isolate immediately and attempts the durable quarantine callback. The D1 security store treats only an explicit `active` record as unblocked; unknown or malformed persisted statuses are blocked by default.
+
+Regression coverage includes slow Registry-load/quarantine races, D1 read outages, Registry disable failures after durable revocation, digest changes during restoration, audit persistence failure, and unknown persisted security states.
+
+
+Authorization adapters must return an explicit boolean: only `isBlocked() === false` and `workerPolicy.authorize() === true` permit progress. Undefined, malformed or truthy non-boolean responses are denied.
+
+
+### Concurrent Skill security transitions
+
+The D1 security-state row carries a monotonic `revision`. Quarantine and revoke advance it atomically; reviewed restoration captures the revision before integrity review and clears the block only with a conditional update against that exact revision. A concurrent quarantine/revoke therefore wins over a stale restore. The additive migration is `0007_skill_security_revision.sql`; it is source-only until separately reviewed and applied through an approved migration process.
+
+
+### Last-moment Skill execution authorization
+
+For Skill-originated tool calls, the runtime checks the full Skill trust, digest, capability and Worker-role policy before policy evaluation. After any approval/policy work and immediately before invoking the tool, it performs a second lightweight check against the shared durable deny state and the isolate-local quarantine monitor. This final check does not reload the package. If the security store is unavailable, returns an unknown state, or reports a block, the tool is not invoked. Host-originated tasks without a `skillId` retain their existing path.
+
+This narrows the authorization-to-execution race without adding a distributed lock or an extra package load. It is a last-moment deny-state check, not a transactional lease held for the entire tool operation: a revoke that lands after the final check cannot retroactively stop an already-started external operation. Tools requiring stronger cancellation semantics must implement their own idempotency/cancellation or transactional guard at the external side-effect boundary.
+
+
+The runtime invokes the tool synchronously immediately after the final deny-state check; the `tool.started` observer notification is emitted after invocation begins. This prevents a synchronous event observer from creating a revoke between the last authorization check and the tool call itself.
+
+
+### Running task cancellation
+
+`AgentRuntime.run({ taskId, steps, signal })` accepts an optional standard `AbortSignal`. `runtime.cancel(taskId)` now aborts an active task as well as cancelling a task waiting for approval. The signal is passed to each tool as `context.signal`; abort-aware tools should stop their own in-flight work promptly. If a tool ignores cancellation and later resolves, the runtime records that completed step, returns `cancelled`, and does not start subsequent steps. This is cooperative cancellation, not a rollback: an external side effect already accepted by a tool cannot be undone by the runtime.
+
+
+### Durable Workforce task cancellation
+
+The authenticated endpoint `POST /api/workforce/tasks/{taskId}/cancel` cancels queued or running work. D1 changes the queue row and any nonterminal worker profile in one batch, clears the lease, and prevents stale runners from finalizing the task. A runner whose heartbeat discovers the cancelled lease aborts its worker signal and reports `cancelled`. Cancellation is refused when a durable completed/reviewable specialist result already exists, preserving restart reconciliation. The API remains behind the existing Workforce feature flag and authentication boundary.
