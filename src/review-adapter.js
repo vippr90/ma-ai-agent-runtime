@@ -10,7 +10,7 @@ export function createJsonReviewAdapter({
   model = null
 } = {}) {
   if (typeof execute !== "function") throw new TypeError("review execute adapter is required");
-  return async function review({ task, result, taskId, worker, role }) {
+  return async function review({ task, result, taskId, worker, role, signal }) {
     if (store) {
       await store.ensureWorker({ worker: workerName, role: "Independent quality review", provider: "groq", model });
       await store.saveTask(workerName, taskId, { status: "reviewing", subjectWorker: worker, task: structuredClone(task) });
@@ -25,10 +25,12 @@ export function createJsonReviewAdapter({
           "Approve only if the result satisfies the task and is supported by the supplied evidence.",
           JSON.stringify({ taskId, worker, role, task, result })
         ].join("\n\n")
-      }, { taskId, worker: workerName, role: "Independent quality review" });
+      }, { taskId, worker: workerName, role: "Independent quality review", signal });
     } catch (error) {
-      await store?.saveTask?.(workerName, taskId, { status: "failed", error: { message: String(error?.message ?? error).slice(0, 500) } });
-      await store?.appendMemory?.(workerName, { type: "review.failed", taskId, message: String(error?.message ?? error).slice(0, 500) });
+      if (!signal?.aborted) {
+        await store?.saveTask?.(workerName, taskId, { status: "failed", error: { message: String(error?.message ?? error).slice(0, 500) } });
+        await store?.appendMemory?.(workerName, { type: "review.failed", taskId, message: String(error?.message ?? error).slice(0, 500) });
+      }
       throw error;
     }
 
