@@ -547,3 +547,20 @@ test("Skill isolation uses persisted rolling violations across isolate restarts"
   assert.equal(result.quarantined, true);
   assert.equal(quarantined, true);
 });
+
+
+test("Skill monitor quarantines immediately when security event persistence fails", async () => {
+  const quarantined = [];
+  const monitor = new SkillIsolationMonitor({
+    threshold: 3,
+    quarantine: async id => { quarantined.push(id); },
+    onEvent: async () => { throw new Error("D1 event insert failed"); }
+  });
+  const result = await monitor.recordViolation({
+    skillId: "ma.audit.failure", worker: "research", reason: "policy denial"
+  });
+  assert.equal(result.quarantined, true);
+  assert.equal(result.revoked, true);
+  assert.deepEqual(quarantined, ["ma.audit.failure"]);
+  assert.equal(monitor.isQuarantined("ma.audit.failure"), true);
+});
