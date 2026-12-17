@@ -335,7 +335,7 @@ test("D1 queue finalization updates queue and worker profile in one D1 batch", a
   assert.equal(calls.length, 1);
   assert.equal(calls[0].length, 2);
   assert.match(calls[0][0].sql, /UPDATE workforce_queue SET status='completed'/);
-  assert.match(calls[0][1].sql, /UPDATE worker_task_profiles SET result_json=.*EXISTS/);
+  assert.match(calls[0][1].sql, /UPDATE worker_task_profiles SET result_json=/);\n  assert.match(calls[0][1].sql, /AND EXISTS/);
 });
 
 test("D1 queue lease recovery synchronizes retry and terminal profile states atomically", async () => {
