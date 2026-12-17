@@ -40,3 +40,10 @@ This is a SQLite compatibility test, not a production D1 migration test. Migrati
 5. Reconcile uncertain side effects without blind replay.
 6. Add restart, concurrency, lease expiry, stale owner, and crash-after-side-effect tests.
 7. Validate on a disposable D1 clone and staging Worker before production rollout.
+
+
+## Durable cancellation
+
+The D1 queue supports an explicit cancellation transition for queued and running tasks. Queue cancellation and nonterminal worker-profile cancellation are written in one D1 batch; the lease is cleared so the current runner's next heartbeat fails. The runner reads the durable task state after lease loss: a confirmed `cancelled` state is reported as cancellation rather than an ambiguous lease loss. The task cannot be finalized by the stale runner because completion still requires `status='running'` and the matching lease owner.
+
+Cancellation does not overwrite worker profiles that already contain durable terminal results (`completed`, `needs_review`, or `rejected`). This preserves the existing restart-reconciliation path and prevents cancellation from erasing accepted work. The authenticated API route is `POST /api/workforce/tasks/{taskId}/cancel`; no migration is needed because the Workforce schema already includes the `cancelled` status.
