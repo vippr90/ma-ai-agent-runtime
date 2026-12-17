@@ -6,12 +6,19 @@ const base = {
   id: "cloud-tool-01",
   name: "Free cloud tool",
   license: "MIT",
+  license_verified: true,
   cost_model: "free",
   monthly_cost_usd: 0,
+  requires_payment_card: false,
+  automatic_paid_overage: false,
+  requires_pc: false,
+  requires_account: false,
   cloud_compatible: true,
+  evidence_verified: true,
+  source_url: "https://example.org/pricing",
 };
 
-test("eligible free cloud tool enters the queue", () => {
+test("verified free cloud tool enters the queue", () => {
   const result = evaluateCapability(base);
   assert.equal(result.decision, "eligible");
   assert.equal(result.queue, true);
@@ -25,17 +32,22 @@ test("paid, card-required, PC-dependent and non-cloud tools are blocked", () => 
     { ...base, requires_pc: true },
     { ...base, cloud_compatible: false },
     { ...base, automatic_paid_overage: true },
+    { ...base, monthly_cost_usd: 0.01 },
   ]) {
     assert.equal(evaluateCapability(candidate).decision, "blocked");
     assert.equal(evaluateCapability(candidate).queue, false);
   }
 });
 
-test("unknown license, cost, or cloud compatibility is held outside the queue", () => {
+test("unknown license, cost, account, evidence, or cloud compatibility is held outside the queue", () => {
   for (const candidate of [
     { ...base, license: "NOASSERTION" },
+    { ...base, license_verified: false },
     { ...base, cost_model: "unknown" },
+    { ...base, monthly_cost_usd: undefined },
     { ...base, cloud_compatible: undefined },
+    { ...base, evidence_verified: false },
+    { ...base, requires_account: true, account_ready: false },
     { ...base, cost_model: "free_tier", overages_disabled: false },
   ]) {
     assert.equal(evaluateCapability(candidate).decision, "held");
