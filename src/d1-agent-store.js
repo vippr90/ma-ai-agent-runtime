@@ -19,6 +19,8 @@ const now = () => new Date().toISOString();
 export class D1AgentStore {
   constructor(db, { maxEntryBytes = 16 * 1024, maxMemoryEntries = 100 } = {}) {
     if (!db || typeof db.prepare !== "function" || typeof db.batch !== "function") throw new TypeError("A Cloudflare D1 binding with batch transactions is required");
+    if (!Number.isInteger(maxEntryBytes) || maxEntryBytes < 256) throw new TypeError("maxEntryBytes must be at least 256");
+    if (!Number.isInteger(maxMemoryEntries) || maxMemoryEntries < 1 || maxMemoryEntries > 1000) throw new TypeError("maxMemoryEntries must be between 1 and 1000");
     this.db = db;
     this.maxEntryBytes = maxEntryBytes;
     this.maxMemoryEntries = maxMemoryEntries;
@@ -52,6 +54,7 @@ export class D1AgentStore {
     worker = id(worker, "worker");
     const current = await this.getWorkerProfile(worker);
     if (!current) throw new TypeError(`Unknown worker: ${worker}`);
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new TypeError("profile patch must be an object");
     const profile = { ...current.profile, ...patch };
     await this.db.prepare("UPDATE worker_profiles SET profile_json = ?, updated_at = ? WHERE worker_id = ?")
       .bind(json(profile, "worker profile", this.maxEntryBytes), now(), worker).run();
@@ -60,13 +63,16 @@ export class D1AgentStore {
 
   async appendMemory(worker, entry, { limit = this.maxMemoryEntries } = {}) {
     worker = id(worker, "worker");
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new TypeError("memory entry must be an object");
     const timestamp = now();
-    if (!Number.isInteger(limit) || limit < 1) throw new TypeError("memory limit must be a positive integer");
+    if (!Number.isInteger(limit) || limit < 1 || limit > this.maxMemoryEntries) throw new TypeError("memory limit is outside configured bounds");
+    const memoryType = id(entry.type ?? "note", "memory type");
+    if (memoryType.length > 80 || /[\\u0000-\\u001f\\u007f]/.test(memoryType)) throw new TypeError("memory type is invalid");
     const memoryId = crypto.randomUUID();
     const keep = Math.min(limit, this.maxMemoryEntries);
     await this.db.batch([
       this.db.prepare(`INSERT INTO worker_memory (memory_id, worker_id, memory_type, content_json, created_at)
-        VALUES (?, ?, ?, ?, ?)`).bind(memoryId, worker, id(entry?.type ?? "note", "memory type"),
+        VALUES (?, ?, ?, ?, ?)`).bind(memoryId, worker, memoryType,
         json(entry, "memory entry", this.maxEntryBytes), timestamp),
       this.db.prepare(`DELETE FROM worker_memory WHERE worker_id = ? AND memory_id NOT IN
         (SELECT memory_id FROM worker_memory WHERE worker_id = ? ORDER BY created_at DESC, memory_id DESC LIMIT ?)`)
@@ -84,6 +90,7 @@ export class D1AgentStore {
 
   async saveTask(worker, taskId, record) {
     worker = id(worker, "worker"); taskId = id(taskId, "taskId");
+    if (!record || typeof record !== "object" || Array.isArray(record)) throw new TypeError("task record must be an object");
     const previous = await this.getTask(worker, taskId);
     const timestamp = now();
     const taskJson = json(record.task ?? previous?.task ?? {}, "task", this.maxEntryBytes * 4);
@@ -125,6 +132,7 @@ export class D1AgentStore {
   }
 
   async listTasks(worker, { limit = 50 } = {}) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new TypeError("task limit must be between 1 and 1000");
     const result = await this.db.prepare(`SELECT * FROM worker_task_profiles WHERE worker_id = ?
       ORDER BY updated_at DESC LIMIT ?`).bind(id(worker, "worker"), limit).all();
     return (result.results ?? []).map((row) => ({ taskId: row.task_id, worker: row.worker_id, status: row.status,
