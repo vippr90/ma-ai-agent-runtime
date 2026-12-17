@@ -98,11 +98,10 @@ async function handleApi(request, env) {
   }
 
   const skillAction = path.match(/^\\/api\\/skills\\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\\/(enable|disable)$/);
-  if (skillAction && request.method === "POST") {
+  if (skillId && (action === "enable" || action === "disable") && request.method === "POST") {
     if (env.MA_SKILL_REGISTRY_ENABLED !== "true") return json({ error: "Skill Registry is not enabled" }, 503);
     if (!env.SKILLS) return json({ error: "Skill object storage binding is not configured" }, 503);
     const registry = new CloudSkillRegistry(new R2SkillStorage(env.SKILLS));
-    const [, skillId, action] = skillAction;
     if (action === "disable") {
       try {
         const result = await registry.disable(skillId);
