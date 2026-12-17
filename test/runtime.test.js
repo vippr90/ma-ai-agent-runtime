@@ -501,3 +501,31 @@ test("D1 Skill security store persists quarantine and denies future use", async 
   await assert.rejects(() => store.clearAfterReview("ma.skill"), /Explicit security review/);
   assert.equal((await store.clearAfterReview("ma.skill", { reviewed: true })).status, "active");
 });
+
+
+test("role-bound Worker AgentRuntime factory requires the complete security boundary", async () => {
+  const { createWorkerAgentRuntime, WorkerCapabilityPolicy, SkillIsolationMonitor } = await import("../src/index.js");
+  const registry = { loadEnabled: async id => ({
+    id, digest: "d".repeat(64), enabled: true, trusted: true, capabilities: ["research.read"]
+  }) };
+  const securityStore = { isBlocked: async () => false };
+  const workerPolicy = new WorkerCapabilityPolicy({
+    roleCapabilities: { research: ["research.read"], data: ["data.read"] },
+    capabilityTools: { "research.read": ["search.public"] }
+  });
+  const monitor = new SkillIsolationMonitor({ quarantine: async () => {} });
+  const tools = new ToolRegistry().register({ name: "search.public", execute: () => "ok" });
+  const runtime = createWorkerAgentRuntime({
+    workerRole: "research", tools, policy: new PolicyEngine({ mode: "open" }),
+    registry, securityStore, workerPolicy, monitor
+  });
+  const result = await runtime.run({
+    taskId: "factory-role-bound",
+    steps: [{ tool: "search.public", skillId: "ma.research" }]
+  });
+  assert.equal(result.status, "completed");
+  assert.throws(() => createWorkerAgentRuntime({
+    workerRole: "root", tools, policy: new PolicyEngine({ mode: "open" }),
+    registry, securityStore, workerPolicy, monitor
+  }), /valid Worker role/);
+});
