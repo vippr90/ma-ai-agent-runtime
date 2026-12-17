@@ -20,7 +20,8 @@ export class D1WorkforceRunner {
       const outcome = await this.workforce.delegate({
         worker: item.worker,
         taskId: item.taskId,
-        task: item.task
+        task: item.task,
+        resume: item.attempts > 1
       });
       if (outcome.status === "completed") {
         await this.queue.complete(item.taskId, this.owner, outcome);
