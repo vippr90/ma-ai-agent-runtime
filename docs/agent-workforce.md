@@ -20,7 +20,7 @@ import {
 } from "./src/index.js";
 
 const store = new D1AgentStore(env.MA_DB);
-const apiKey = process.env.GROQ_API_KEY; // store only as a secret, never in source control
+const apiKey = env.GROQ_API_KEY; // Cloudflare Worker secret; never commit it
 
 const checkerAdapter = createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-20b" });\n\nconst workforce = new AgentWorkforce({
   maxConcurrent: 3,
@@ -83,6 +83,6 @@ Migration `0005_agent_workforce.sql` now describes durable worker profiles, isol
 - The Groq adapter limits prompts to 20,000 characters, applies a request timeout, and forwards cancellation signals.
 - Each worker's memory is scoped by worker identity. The D1 adapter scopes every profile, memory, and task query by worker identity; database constraints enforce worker ownership.
 - The reviewer is separate from the specialist execution function. It must fail closed.
-- The in-memory queue has capacity limits, lease ownership, bounded attempts, and recovery of expired leases. It is not a durable message broker.
+- The D1 queue adds persisted lease ownership, bounded attempts, retry and expired-lease recovery. The in-memory queue remains for tests and local same-process use only.
 - Do not expose shell, filesystem, account, payment, or other sensitive tools directly to model output. Sensitive actions must still pass the AgentRuntime PolicyEngine and explicit approval.
 - No cloud deployment, paid API, or billing change is performed by these modules.
