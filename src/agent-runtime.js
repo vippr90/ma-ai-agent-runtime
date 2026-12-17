@@ -1,15 +1,9 @@
 import { PolicyDeniedError, StepLimitError } from "./errors.js";
+import { canonicalJson, sha256Hex } from "./json.js";
 
 const now = () => new Date().toISOString();
-const canonical = (value) => {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-  return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
-};
 async function inputDigest(input) {
-  const bytes = new TextEncoder().encode(canonical(input ?? {}));
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return sha256Hex(canonicalJson(input ?? {}));
 }
 
 export class AgentRuntime {
