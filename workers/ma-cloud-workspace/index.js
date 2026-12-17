@@ -1,4 +1,5 @@
 import { D1TaskQueue } from "../../src/d1-task-queue.js";
+import { canonicalJson, sha256Hex } from "../../src/json.js";
 import { D1WorkforceRunner } from "../../src/d1-workforce-runner.js";
 import { createCloudWorkforce, normalizeWorkforceTask } from "./workforce.js";
 
@@ -12,9 +13,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 const now = () => new Date().toISOString();
 const uuid = () => crypto.randomUUID();
 async function idempotentTaskId(key) {
-  const bytes = new TextEncoder().encode(key);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return "idem-" + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return "idem-" + await sha256Hex(key);
 }
 
 function safeEqual(left, right) {
@@ -72,12 +71,6 @@ async function findByIdempotencyKey(db, key) {
   return db.prepare(
     "SELECT id, title, description, status, payload_json, created_at FROM tasks WHERE idempotency_key = ?"
   ).bind(key).first();
-}
-
-function canonicalJson(value) {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
-  return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
 }
 
 export function matchesIdempotencyRequest(existing, input) {
