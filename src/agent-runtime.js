@@ -80,7 +80,13 @@ export class AgentRuntime {
   #emit(state, event) {
     const record = Object.freeze({ timestamp: now(), taskId: state.taskId, ...event });
     state.audit.push(record);
-    this.onEvent(record);
+    // Event observers are best-effort integrations: their failures must not
+    // interrupt policy decisions, tool execution, or task-state transitions.
+    try {
+      this.onEvent(record);
+    } catch {
+      // The in-memory audit record remains available in the task result.
+    }
   }
 
   async #continue(state, approval) {
