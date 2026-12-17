@@ -203,3 +203,32 @@ test("malformed plan steps are rejected before execution", async () => {
   );
   assert.equal(counter.value, 0);
 });
+
+test("open policy skips approval-only input hashing", async () => {
+  const runtime = new AgentRuntime({
+    tools: makeTools(),
+    policy: new PolicyEngine({ mode: "open" })
+  });
+  const result = await runtime.run({
+    taskId: "t-no-approval-hash",
+    steps: [{ tool: "add", input: { a: 8, b: 9 } }]
+  });
+  assert.equal(result.status, "completed");
+  const policyEvent = result.audit.find(event => event.type === "policy.evaluated");
+  assert.equal(Object.hasOwn(policyEvent, "inputDigest"), false);
+});
+
+test("approval policies continue to bind exact input digests", async () => {
+  const runtime = new AgentRuntime({
+    tools: makeTools(),
+    policy: new PolicyEngine({ mode: "confirm" }),
+    verifyApproval
+  });
+  const pending = await runtime.run({
+    taskId: "t-approval-hash",
+    steps: [{ tool: "add", input: { a: 8, b: 9 } }]
+  });
+  assert.match(pending.pending.inputDigest, /^[a-f0-9]{64}$/);
+  const result = await runtime.resume("t-approval-hash", approvalFor(pending));
+  assert.equal(result.status, "completed");
+});
