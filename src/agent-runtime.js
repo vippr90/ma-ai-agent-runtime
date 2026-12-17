@@ -10,10 +10,11 @@ export class AgentRuntime {
   #pending = new Map();
   #running = new Set();
 
-  constructor({ tools, policy, maxSteps = 8, onEvent = () => {}, verifyApproval = async () => false }) {
+  constructor({ tools, policy, maxSteps = 8, onEvent = () => {}, verifyApproval = async () => false, authorizeTool = async () => false }) {
     if (!tools || !policy) throw new TypeError("tools and policy are required");
     if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new TypeError("maxSteps must be a positive integer");
     if (typeof verifyApproval !== "function") throw new TypeError("verifyApproval must be a function");
+    if (typeof authorizeTool !== "function") throw new TypeError("authorizeTool must be a function");
     this.tools = tools;
     this.policy = policy;
     this.maxSteps = maxSteps;
@@ -21,6 +22,8 @@ export class AgentRuntime {
     // The verifier must authenticate and atomically consume a persisted, unexpired approval.
     // Default-deny prevents caller-supplied { approved: true } objects from authorizing tools.
     this.verifyApproval = verifyApproval;
+    // Skill-originated tool calls require a separate, host-owned capability decision.
+    this.authorizeTool = authorizeTool;
   }
 
   async run({ taskId, steps } = {}) {
@@ -92,6 +95,17 @@ export class AgentRuntime {
       const index = state.index;
       const step = state.steps[index];
       const tool = this.tools.get(step.tool);
+      if (step.skillId !== undefined) {
+        const authorized = await this.authorizeTool({
+          skillId: step.skillId, toolName: tool.name, taskId: state.taskId,
+          step: index + 1, input: structuredClone(step.input ?? {})
+        });
+        if (authorized !== true) {
+          this.#pending.delete(state.taskId);
+          this.#emit(state, { type: "skill.capability_denied", step: index + 1, tool: tool.name, skillId: step.skillId });
+          throw new PolicyDeniedError(tool.name, "Skill capability is not explicitly allowed by the host");
+        }
+      }
       // Hash inputs only when an approval decision needs an exact-input binding.
       // Unknown policy implementations retain the conservative hashing behavior.
       const needsDigest = typeof this.policy.requiresApproval === "function"
