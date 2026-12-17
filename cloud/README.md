@@ -64,3 +64,14 @@ an R2 storage adapter, and digest-addressed package storage. It is not yet bundl
 into this Worker because there is no reproducible shared package dependency. No R2
 binding is configured or provisioned; verify eligibility and billing before any
 future binding or deployment.
+
+
+### Cloud Skill Registry API
+
+The canonical Worker now includes authenticated Skill Registry routes:
+- `GET /api/skills` — list installed Skills.
+- `POST /api/skills` — validate and install a package supplied as a manifest plus path-to-content files.
+- `POST /api/skills/{id}/enable` — enable only with explicit trust, matching digest and accepted review findings.
+- `POST /api/skills/{id}/disable` — disable an installed Skill.
+
+All routes are fail-closed unless `MA_SKILL_REGISTRY_ENABLED=true` and an existing R2 bucket is bound as `SKILLS`. Neither setting is activated by this change. The runtime imports the cloud-safe package subpaths pinned to an immutable Git commit; CI installs that exact revision before tests. No R2 binding or resource is created.
