@@ -36,7 +36,18 @@ export class AgentRuntime {
     if (this.#pending.has(taskId) || this.#running.has(taskId)) {
       throw new TypeError(`Task is already active: ${taskId}`);
     }
-    const state = { taskId, steps: structuredClone(steps), index: 0, results: [], audit: [] };
+    const plan = structuredClone(steps);
+    // Resolve the complete plan before the first side effect, so a late missing tool
+    // cannot leave a partially executed task.
+    for (let index = 0; index < plan.length; index += 1) {
+      const step = plan[index];
+      if (!step || typeof step !== "object" || Array.isArray(step) ||
+          typeof step.tool !== "string" || step.tool.length === 0) {
+        throw new TypeError(`Invalid step at position ${index + 1}: a tool name is required`);
+      }
+      this.tools.get(step.tool);
+    }
+    const state = { taskId, steps: plan, index: 0, results: [], audit: [] };
     this.#running.add(taskId);
     try {
       this.#emit(state, { type: "task.started", stepCount: steps.length });
