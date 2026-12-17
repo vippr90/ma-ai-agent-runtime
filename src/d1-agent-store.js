@@ -32,6 +32,8 @@ export class D1AgentStore {
     await this.db.prepare(`INSERT OR IGNORE INTO worker_profiles
       (worker_id, role, provider, model, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)`).bind(worker, role, provider, model, timestamp, timestamp).run();
+    await this.db.prepare("UPDATE worker_profiles SET provider=COALESCE(?, provider), model=COALESCE(?, model), updated_at=? WHERE worker_id=?")
+      .bind(provider, model, timestamp, worker).run();
     return this.getWorkerProfile(worker);
   }
 
