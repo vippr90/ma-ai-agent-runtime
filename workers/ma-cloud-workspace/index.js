@@ -1,9 +1,8 @@
 import { D1TaskQueue } from "../../src/d1-task-queue.js";
-import { canonicalJson, sha256Hex } from "../../src/json.js";
+import { sha256Hex } from "../../src/json.js";
 import { D1WorkforceRunner } from "../../src/d1-workforce-runner.js";
 import { createCloudWorkforce, normalizeWorkforceTask } from "./workforce.js";
 
-const TASK_TYPES = new Set(["health_check", "github_search"]);
 const MAX_BODY_BYTES = 16 * 1024;
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -32,63 +31,10 @@ export function isAuthorized(request, expectedToken) {
   return safeEqual(supplied.slice(7), expectedToken);
 }
 
-export function normalizeTaskRequest(body, idempotencyHeader = "") {
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return { error: "Request body must be a JSON object" };
-  }
-  const type = typeof body.type === "string" ? body.type.trim() : "";
-  if (!TASK_TYPES.has(type)) {
-    return { error: "Unsupported task type. Allowed types: health_check, github_search" };
-  }
-  const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
-  if (!title) return { error: "A task title is required" };
-
-  const description = typeof body.description === "string" ? body.description.trim().slice(0, 5000) : "";
-  const payload = { type };
-  if (type === "github_search") {
-    const query = typeof body.query === "string" ? body.query.trim().slice(0, 100) : "";
-    if (query.length < 3) return { error: "github_search requires query with at least 3 characters" };
-    payload.query = query;
-  } else if (body.query !== undefined) {
-    return { error: "health_check does not accept a query" };
-  }
-
-  const rawKey = idempotencyHeader || body.idempotency_key || "";
-  if (typeof rawKey !== "string" || rawKey.length > 128 || (rawKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(rawKey))) {
-    return { error: "idempotency_key must be 8-128 safe characters" };
-  }
-  return { value: { title, description, type, payload, idempotencyKey: rawKey || null } };
-}
-
 async function recordEvent(env, type, detail = "") {
   await env.DB.prepare(
     "INSERT INTO events (id, event_type, detail, created_at) VALUES (?, ?, ?, ?)"
   ).bind(uuid(), type, String(detail).slice(0, 2000), now()).run();
-}
-
-async function findByIdempotencyKey(db, key) {
-  if (!key) return null;
-  return db.prepare(
-    "SELECT id, title, description, status, payload_json, created_at FROM tasks WHERE idempotency_key = ?"
-  ).bind(key).first();
-}
-
-export function matchesIdempotencyRequest(existing, input) {
-  if (!existing || !input) return false;
-  try {
-    const priorPayload = JSON.parse(existing.payload_json || "{}");
-    return existing.title === input.title &&
-      existing.description === input.description &&
-      canonicalJson(priorPayload) === canonicalJson(input.payload);
-  } catch {
-    return false;
-  }
-}
-
-function idempotencyResponse(existing, input) {
-  return matchesIdempotencyRequest(existing, input)
-    ? json({ task: existing, idempotent_replay: true }, 200)
-    : json({ error: "Idempotency key was already used with a different request" }, 409);
 }
 
 async function readJsonLimited(request) {
@@ -167,7 +113,7 @@ async function handleApi(request, env) {
 
   if (path === "/api/tasks" && request.method === "GET") {
     const result = await env.DB.prepare(
-      "SELECT id, title, description, status, payload_json, result_json, attempt_count, max_attempts, last_error, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 100"
+      "SELECT id, title, description, status, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 100"
     ).all();
     return json({ tasks: result.results || [] });
   }
@@ -176,34 +122,17 @@ async function handleApi(request, env) {
     const parsed = await readJsonLimited(request);
     if (parsed.error) return json({ error: parsed.error }, parsed.status);
     const body = parsed.body;
-
-    const normalized = normalizeTaskRequest(body, request.headers.get("idempotency-key") || "");
-    if (normalized.error) return json({ error: normalized.error }, 400);
-    const input = normalized.value;
-
-    const existing = await findByIdempotencyKey(env.DB, input.idempotencyKey);
-    if (existing) return idempotencyResponse(existing, input);
-
+    if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Request body must be a JSON object" }, 400);
+    const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
+    const description = typeof body.description === "string" ? body.description.trim().slice(0, 5000) : "";
+    if (!title) return json({ error: "A task title is required" }, 400);
     const timestamp = now();
     const taskId = uuid();
-    try {
-      await env.DB.prepare(
-        "INSERT INTO tasks (id, title, description, status, created_at, updated_at, idempotency_key, payload_json, max_attempts) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, 5)"
-      ).bind(taskId, input.title, input.description, timestamp, timestamp, input.idempotencyKey, JSON.stringify(input.payload)).run();
-    } catch (error) {
-      // A concurrent request may win the unique idempotency-key index.
-      const raced = await findByIdempotencyKey(env.DB, input.idempotencyKey);
-      if (raced) return idempotencyResponse(raced, input);
-      throw error;
-    }
-    await recordEvent(env, "task.queued", JSON.stringify({ taskId, type: input.type }));
-    return json({
-      task: {
-        id: taskId, title: input.title, description: input.description,
-        status: "queued", payload_json: JSON.stringify(input.payload), created_at: timestamp
-      },
-      idempotent_replay: false
-    }, 201);
+    await env.DB.prepare(
+      "INSERT INTO tasks (id, title, description, status, created_at, updated_at) VALUES (?, ?, ?, 'queued', ?, ?)"
+    ).bind(taskId, title, description, timestamp, timestamp).run();
+    await recordEvent(env, "task.queued", taskId);
+    return json({ task: { id: taskId, title, description, status: "queued", created_at: timestamp } }, 201);
   }
 
   if (path === "/api/memory" && request.method === "GET") {
