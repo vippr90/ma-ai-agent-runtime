@@ -607,9 +607,10 @@ test("D1 Skill security store fails closed for unknown or corrupt persisted stat
 });
 
 
-test("Skill revoked after initial authorization is blocked immediately before tool execution", async () => {
+test("Skill revoked during policy evaluation is blocked immediately before tool execution", async () => {
   let authorizations = 0;
   let toolCalls = 0;
+  let revoked = false;
   const tools = new ToolRegistry().register({
     name: "search.public", execute: () => { toolCalls += 1; return "must not run"; }
   });
@@ -617,9 +618,10 @@ test("Skill revoked after initial authorization is blocked immediately before to
     tools,
     policy: new PolicyEngine({ mode: "open" }),
     workerRole: "research",
+    onEvent: event => { if (event.type === "policy.evaluated") revoked = true; },
     authorizeTool: async context => {
       authorizations += 1;
-      return context.phase !== "pre-execution";
+      return context.phase !== "pre-execution" || !revoked;
     }
   });
   await assert.rejects(
