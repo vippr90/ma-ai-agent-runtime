@@ -153,3 +153,15 @@ test("queue rejects oversized payloads before storing them", () => {
   assert.throws(() => queue.enqueue({ taskId: "large", worker: "worker", task: { content: "x".repeat(100) } }), /size limit/);
   assert.equal(queue.list().length, 0);
 });
+
+test("checker adapter records provider outages in its own task history", async () => {
+  const store = new InMemoryAgentStore();
+  const { createJsonReviewAdapter } = await import("../src/review-adapter.js");
+  const reviewer = createJsonReviewAdapter({
+    store,
+    execute: async () => { throw new Error("model unavailable"); }
+  });
+  await assert.rejects(() => reviewer({ taskId: "review-down", worker: "research", task: {}, result: "x" }), /model unavailable/);
+  assert.equal(store.getTask("checker", "review-down").status, "failed");
+  assert.ok(store.listMemory("checker").some((entry) => entry.type === "review.failed"));
+});
