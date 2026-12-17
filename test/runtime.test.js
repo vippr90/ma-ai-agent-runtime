@@ -481,7 +481,7 @@ test("D1 Skill security store persists quarantine and denies future use", async 
         run: async () => {
           statements.push({ sql, values: this.values });
           if (/INSERT INTO skill_security_state/.test(sql)) {
-            state = { skill_id: this.values[0], status: /VALUES \\(\?, 'active'/.test(sql) ? "active" : (/VALUES \\(\?, 'revoked'/.test(sql) ? "revoked" : "quarantined") };
+            state = { skill_id: this.values[0], status: sql.includes("VALUES (?, 'active'") ? "active" : (sql.includes("VALUES (?, 'revoked'") ? "revoked" : "quarantined") };
           }
           return { meta: { changes: 1 } };
         },
