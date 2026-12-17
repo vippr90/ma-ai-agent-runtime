@@ -481,7 +481,23 @@ test("D1 Skill security store persists quarantine and denies future use", async 
         run: async function() {
           statements.push({ sql, values: this.values });
           if (/INSERT INTO skill_security_state/.test(sql)) {
-            state = { skill_id: this.values[0], status: sql.includes("VALUES (?, 'active'") ? "active" : (sql.includes("VALUES (?, 'revoked'") ? "revoked" : "quarantined") };
+            state = {
+              skill_id: this.values[0],
+              status: sql.includes("VALUES (?, 'revoked'") ? "revoked" : "quarantined",
+              reason: String(this.values[1] ?? ""),
+              updated_at: this.values[2],
+              quarantined_at: this.values[3],
+              revision: state ? state.revision + 1 : 1
+            };
+          }
+          if (/UPDATE skill_security_state/.test(sql)) {
+            const [, skillId, expectedRevision] = this.values;
+            if (state?.skill_id === skillId && state.revision === expectedRevision &&
+                ["quarantined", "revoked"].includes(state.status)) {
+              state = { ...state, status: "active", revision: state.revision + 1 };
+              return { meta: { changes: 1 } };
+            }
+            return { meta: { changes: 0 } };
           }
           return { meta: { changes: 1 } };
         },
@@ -499,7 +515,7 @@ test("D1 Skill security store persists quarantine and denies future use", async 
   await store.recordEvent({ skillId: "ma.skill", worker: "research", severity: "critical", reason: "digest mismatch" });
   assert.match(statements[1].sql, /INSERT INTO skill_security_events/);
   await assert.rejects(() => store.clearAfterReview("ma.skill"), /Explicit security review/);
-  assert.equal((await store.clearAfterReview("ma.skill", { reviewed: true })).status, "active");
+  assert.equal((await store.clearAfterReview("ma.skill", { reviewed: true, expectedRevision: 1 })).status, "active");
 });
 
 
