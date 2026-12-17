@@ -100,22 +100,33 @@ test("blocked static evaluation prevents restore", async () => {
 });
 
 
-test("authorization rechecks persistent quarantine after a slow Registry load", async () => {
-  let blocked = false;
+test("one Worker cannot authorize while another Worker revokes during Registry loading", async () => {
+  let status = "active";
   let releaseLoad;
   const loadGate = new Promise(resolve => { releaseLoad = resolve; });
-  const { controller } = fixture({
-    securityStore: { isBlocked: async () => blocked },
-    registry: { loadEnabled: async () => {
+  const securityStore = {
+    isBlocked: async () => status !== "active",
+    revoke: async id => { status = "revoked"; return { skillId: id, status }; },
+    quarantine: async id => { status = "quarantined"; return { skillId: id, status }; }
+  };
+  const registry = {
+    loadEnabled: async () => {
       await loadGate;
       return { id: "ma.demo", digest, enabled: true, trusted: true, capabilities: ["research.read"] };
-    } }
+    },
+    disable: async () => {}
+  };
+  const workerPolicy = { authorize: () => true };
+  const monitor = { assertActive: async () => {}, recordViolation: async () => {} };
+  const firstWorker = new SkillLifecycleController({ registry, securityStore, workerPolicy, monitor });
+  const secondWorker = new SkillLifecycleController({ registry, securityStore, workerPolicy, monitor });
+  const pendingAuthorization = firstWorker.authorize({
+    skillId: "ma.demo", workerRole: "research", toolName: "search"
   });
-  const pending = controller.authorize({ skillId: "ma.demo", workerRole: "research", toolName: "search" });
   await Promise.resolve();
-  blocked = true; // A separate request persisted quarantine while Registry was loading.
+  await secondWorker.revoke("ma.demo", "Concurrent revoke from another Worker");
   releaseLoad();
-  assert.equal(await pending, false);
+  assert.equal(await pendingAuthorization, false);
 });
 
 test("security store read failure denies authorization even when monitor is unavailable", async () => {
