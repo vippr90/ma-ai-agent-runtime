@@ -45,6 +45,10 @@ export class WorkerCapabilityPolicy {
     this.#capabilityTools = Object.freeze(mappings);
   }
 
+  hasRole(worker) {
+    return Object.hasOwn(this.#roles, worker);
+  }
+
   permissionsFor(worker) {
     const capabilities = this.#roles[worker];
     return capabilities ? [...capabilities] : [];
@@ -177,6 +181,9 @@ export function createWorkerAgentRuntime({
   workerRole, tools, policy, registry, securityStore, workerPolicy, monitor, ...runtimeOptions
 } = {}) {
   if (!ID_RE.test(String(workerRole ?? ""))) throw new TypeError("A valid Worker role is required");
+  if (!(workerPolicy instanceof WorkerCapabilityPolicy) || !workerPolicy.hasRole(workerRole)) {
+    throw new TypeError("Worker role is not present in the host permission policy");
+  }
   if (!tools || !policy) throw new TypeError("ToolRegistry and PolicyEngine are required");
   const authorizeTool = createWorkerSkillAuthorizer({ registry, securityStore, workerPolicy, monitor });
   return new AgentRuntime({
