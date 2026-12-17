@@ -481,7 +481,7 @@ test("D1 Skill security store persists quarantine and denies future use", async 
         run: async () => {
           statements.push({ sql, values: this.values });
           if (/INSERT INTO skill_security_state/.test(sql)) {
-            state = { skill_id: this.values[0], status: this.values[1] ?? "quarantined" };
+            state = { skill_id: this.values[0], status: /VALUES \\(\?, 'active'/.test(sql) ? "active" : (/VALUES \\(\?, 'revoked'/.test(sql) ? "revoked" : "quarantined") };
           }
           return { meta: { changes: 1 } };
         },
@@ -498,6 +498,6 @@ test("D1 Skill security store persists quarantine and denies future use", async 
   assert.match(statements[0].sql, /ON CONFLICT\(skill_id\) DO UPDATE/);
   await store.recordEvent({ skillId: "ma.skill", worker: "research", severity: "critical", reason: "digest mismatch" });
   assert.match(statements[1].sql, /INSERT INTO skill_security_events/);
-  assert.throws(() => store.clearAfterReview("ma.skill"), /Explicit security review/);
+  await assert.rejects(() => store.clearAfterReview("ma.skill"), /Explicit security review/);
   assert.equal((await store.clearAfterReview("ma.skill", { reviewed: true })).status, "active");
 });
