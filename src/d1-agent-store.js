@@ -18,7 +18,7 @@ const now = () => new Date().toISOString();
 
 export class D1AgentStore {
   constructor(db, { maxEntryBytes = 16 * 1024, maxMemoryEntries = 100 } = {}) {
-    if (!db || typeof db.prepare !== "function") throw new TypeError("A Cloudflare D1 binding is required");
+    if (!db || typeof db.prepare !== "function" || typeof db.batch !== "function") throw new TypeError("A Cloudflare D1 binding with batch transactions is required");
     this.db = db;
     this.maxEntryBytes = maxEntryBytes;
     this.maxMemoryEntries = maxMemoryEntries;
@@ -29,12 +29,16 @@ export class D1AgentStore {
     const existing = await this.db.prepare("SELECT role FROM worker_profiles WHERE worker_id = ?").bind(worker).first();
     if (existing && existing.role !== role) throw new TypeError(`Worker profile role mismatch: ${worker}`);
     const timestamp = now();
-    await this.db.prepare(`INSERT OR IGNORE INTO worker_profiles
-      (worker_id, role, provider, model, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?)`).bind(worker, role, provider, model, timestamp, timestamp).run();
-    await this.db.prepare("UPDATE worker_profiles SET provider=COALESCE(?, provider), model=COALESCE(?, model), updated_at=? WHERE worker_id=?")
-      .bind(provider, model, timestamp, worker).run();
-    return this.getWorkerProfile(worker);
+    await this.db.batch([
+      this.db.prepare(`INSERT OR IGNORE INTO worker_profiles
+        (worker_id, role, provider, model, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)`).bind(worker, role, provider, model, timestamp, timestamp),
+      this.db.prepare("UPDATE worker_profiles SET provider=COALESCE(?, provider), model=COALESCE(?, model), updated_at=? WHERE worker_id=? AND role=?")
+        .bind(provider, model, timestamp, worker, role)
+    ]);
+    const profile = await this.getWorkerProfile(worker);
+    if (!profile || profile.role !== role) throw new TypeError(`Worker profile role mismatch: ${worker}`);
+    return profile;
   }
 
   async getWorkerProfile(worker) {
@@ -57,18 +61,22 @@ export class D1AgentStore {
   async appendMemory(worker, entry, { limit = this.maxMemoryEntries } = {}) {
     worker = id(worker, "worker");
     const timestamp = now();
+    if (!Number.isInteger(limit) || limit < 1) throw new TypeError("memory limit must be a positive integer");
     const memoryId = crypto.randomUUID();
-    await this.db.prepare(`INSERT INTO worker_memory (memory_id, worker_id, memory_type, content_json, created_at)
-      VALUES (?, ?, ?, ?, ?)`).bind(memoryId, worker, id(entry?.type ?? "note", "memory type"),
-      json(entry, "memory entry", this.maxEntryBytes), timestamp).run();
     const keep = Math.min(limit, this.maxMemoryEntries);
-    await this.db.prepare(`DELETE FROM worker_memory WHERE worker_id = ? AND memory_id NOT IN
-      (SELECT memory_id FROM worker_memory WHERE worker_id = ? ORDER BY created_at DESC, memory_id DESC LIMIT ?)`)
-      .bind(worker, worker, keep).run();
+    await this.db.batch([
+      this.db.prepare(`INSERT INTO worker_memory (memory_id, worker_id, memory_type, content_json, created_at)
+        VALUES (?, ?, ?, ?, ?)`).bind(memoryId, worker, id(entry?.type ?? "note", "memory type"),
+        json(entry, "memory entry", this.maxEntryBytes), timestamp),
+      this.db.prepare(`DELETE FROM worker_memory WHERE worker_id = ? AND memory_id NOT IN
+        (SELECT memory_id FROM worker_memory WHERE worker_id = ? ORDER BY created_at DESC, memory_id DESC LIMIT ?)`)
+        .bind(worker, worker, keep)
+    ]);
     return { ...structuredClone(entry), createdAt: timestamp };
   }
 
   async listMemory(worker, { limit = 50 } = {}) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > this.maxMemoryEntries) throw new TypeError("memory limit is outside configured bounds");
     const result = await this.db.prepare(`SELECT content_json, created_at FROM worker_memory
       WHERE worker_id = ? ORDER BY created_at DESC, memory_id DESC LIMIT ?`).bind(id(worker, "worker"), limit).all();
     return (result.results ?? []).reverse().map((row) => ({ ...parse(row.content_json), createdAt: row.created_at }));
@@ -86,19 +94,25 @@ export class D1AgentStore {
     const completedAt = record.completedAt ?? previous?.completedAt ?? null;
     const status = record.status ?? previous?.status ?? "queued";
     const createdAt = previous?.createdAt ?? timestamp;
-    await this.db.prepare(`INSERT INTO worker_task_profiles
-      (task_id, worker_id, status, task_json, result_json, review_json, error_json, started_at, completed_at, attempt_count, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(worker_id, task_id) DO UPDATE SET status=excluded.status, task_json=excluded.task_json,
-      result_json=COALESCE(excluded.result_json, worker_task_profiles.result_json),
-      review_json=COALESCE(excluded.review_json, worker_task_profiles.review_json),
-      error_json=excluded.error_json, started_at=COALESCE(excluded.started_at, worker_task_profiles.started_at),
-      completed_at=COALESCE(excluded.completed_at, worker_task_profiles.completed_at),
-      attempt_count=excluded.attempt_count, updated_at=excluded.updated_at`)
-      .bind(taskId, worker, status, taskJson, resultJson, reviewJson, errorJson, startedAt, completedAt, record.attemptCount ?? previous?.attemptCount ?? 0, createdAt, timestamp).run();
-    await this.db.prepare(`UPDATE worker_profiles SET task_count =
-      (SELECT COUNT(*) FROM worker_task_profiles WHERE worker_id = ?), updated_at = ? WHERE worker_id = ?`)
-      .bind(worker, timestamp, worker).run();
+    const allowedStatuses = new Set(["queued", "running", "reviewing", "needs_review", "approved", "rejected", "completed", "failed", "cancelled"]);
+    if (!allowedStatuses.has(status)) throw new TypeError("Unsupported worker task status");
+    const attemptCount = record.attemptCount ?? previous?.attemptCount ?? 0;
+    if (!Number.isInteger(attemptCount) || attemptCount < 0) throw new TypeError("attemptCount must be a non-negative integer");
+    await this.db.batch([
+      this.db.prepare(`INSERT INTO worker_task_profiles
+        (task_id, worker_id, status, task_json, result_json, review_json, error_json, started_at, completed_at, attempt_count, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(worker_id, task_id) DO UPDATE SET status=excluded.status, task_json=excluded.task_json,
+        result_json=COALESCE(excluded.result_json, worker_task_profiles.result_json),
+        review_json=COALESCE(excluded.review_json, worker_task_profiles.review_json),
+        error_json=excluded.error_json, started_at=COALESCE(excluded.started_at, worker_task_profiles.started_at),
+        completed_at=COALESCE(excluded.completed_at, worker_task_profiles.completed_at),
+        attempt_count=excluded.attempt_count, updated_at=excluded.updated_at`)
+        .bind(taskId, worker, status, taskJson, resultJson, reviewJson, errorJson, startedAt, completedAt, attemptCount, createdAt, timestamp),
+      this.db.prepare(`UPDATE worker_profiles SET task_count =
+        (SELECT COUNT(*) FROM worker_task_profiles WHERE worker_id = ?), updated_at = ? WHERE worker_id = ?`)
+        .bind(worker, timestamp, worker)
+    ]);
     return this.getTask(worker, taskId);
   }
 
