@@ -564,3 +564,18 @@ test("Skill monitor quarantines immediately when security event persistence fail
   assert.deepEqual(quarantined, ["ma.audit.failure"]);
   assert.equal(monitor.isQuarantined("ma.audit.failure"), true);
 });
+
+
+test("D1 Skill security store fails closed for unknown or corrupt persisted states", async () => {
+  const db = {
+    prepare() {
+      return {
+        bind() { return this; },
+        first: async () => ({ status: "unexpected-state" })
+      };
+    }
+  };
+  const { D1SkillSecurityStore } = await import("../src/d1-skill-security-store.js");
+  const store = new D1SkillSecurityStore(db);
+  assert.equal(await store.isBlocked("ma.corrupt.state"), true);
+});
