@@ -529,3 +529,21 @@ test("role-bound Worker AgentRuntime factory requires the complete security boun
     registry, securityStore, workerPolicy, monitor
   }), /valid Worker role/);
 });
+
+
+test("Skill isolation uses persisted rolling violations across isolate restarts", async () => {
+  let persistentCount = 2;
+  let quarantined = false;
+  const monitor = new SkillIsolationMonitor({
+    threshold: 3,
+    quarantine: async () => { quarantined = true; },
+    onEvent: async () => { persistentCount += 1; },
+    countRecent: async () => persistentCount
+  });
+  const result = await monitor.recordViolation({
+    skillId: "ma.cross.restart", worker: "research", reason: "repeated policy denial"
+  });
+  assert.equal(result.violations, 3);
+  assert.equal(result.quarantined, true);
+  assert.equal(quarantined, true);
+});
