@@ -350,7 +350,8 @@ test("D1 queue lease recovery synchronizes retry and terminal profile states ato
   assert.equal(await queue.recoverExpired(), 2);
   assert.equal(batchStatements.length, 2);
   assert.match(batchStatements[0].sql, /attempt_count < max_attempts THEN 'queued' ELSE 'failed'/);
-  assert.match(batchStatements[1].sql, /SET status=\(/);
+  assert.match(batchStatements[1].sql, /SET status=CASE/);
+  assert.match(batchStatements[1].sql, /WHEN status IN \\(\x27completed\x27,\x27needs_review\x27,\x27rejected\x27\\) THEN status/);
   assert.match(batchStatements[1].sql, /status IN \('queued','failed'\)/);
 });
 
