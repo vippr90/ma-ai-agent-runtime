@@ -8,7 +8,7 @@ const required = (value, label) => {
 };
 const isoNow = () => new Date().toISOString();
 const decode = (row) => row ? ({
-  taskId: row.task_id, worker: row.worker_id, task: JSON.parse(row.task_json),
+  taskId: row.task_id, worker: row.worker_id, task: JSON.parse(row.task_json), result: row.result_json ? JSON.parse(row.result_json) : null,
   status: row.status, priority: row.priority, attempts: row.attempt_count,
   maxAttempts: row.max_attempts, leaseOwner: row.lease_owner,
   leaseExpiresAt: row.lease_expires_at, error: row.last_error_json ? JSON.parse(row.last_error_json) : null,
@@ -71,10 +71,10 @@ export class D1TaskQueue {
       throw new TypeError("Task result exceeds configured size limit or is not JSON serializable");
     }
     const timestamp = isoNow();
-    const updated = await this.db.prepare(`UPDATE workforce_queue SET status='completed', task_json=task_json,
+    const updated = await this.db.prepare(`UPDATE workforce_queue SET status='completed', result_json=?,
       last_error_json=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=?
       WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
-      .bind(timestamp, required(taskId, "taskId"), required(owner, "lease owner"), timestamp).run();
+      .bind(resultJson, timestamp, required(taskId, "taskId"), required(owner, "lease owner"), timestamp).run();
     if (!updated.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
     await this.db.prepare("UPDATE worker_task_profiles SET result_json=?, status='completed', updated_at=? WHERE worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?) AND task_id=?")
       .bind(resultJson, timestamp, taskId, taskId).run();
@@ -84,7 +84,7 @@ export class D1TaskQueue {
   async needsReview(taskId, owner, result, review) {
     const timestamp = isoNow();
     const resultJson = JSON.stringify({ result, review });
-    const updated = await this.db.prepare(`UPDATE workforce_queue SET status='needs_review', last_error_json=?,
+    const updated = await this.db.prepare(`UPDATE workforce_queue SET status='needs_review', result_json=?,
       lease_owner=NULL, lease_expires_at=NULL, updated_at=?
       WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
       .bind(resultJson, timestamp, required(taskId, "taskId"), required(owner, "lease owner"), timestamp).run();
