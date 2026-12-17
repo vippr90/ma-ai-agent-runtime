@@ -78,7 +78,8 @@ export async function createCloudWorkforce(env) {
       await securityStore.quarantine(skillId, event.reason);
       if (skillRegistry) await skillRegistry.disable(skillId);
     },
-    onEvent: event => securityStore.recordEvent(event)
+    onEvent: event => securityStore.recordEvent(event),
+    countRecent: (skillId, since) => securityStore.countRecentEvents(skillId, since)
   });
   const runtimeRegistry = skillRegistry ?? { loadEnabled: async () => { throw new Error("Skill Registry is disabled"); } };
   const authorizeSkillTool = createWorkerSkillAuthorizer({
