@@ -267,7 +267,7 @@ test("durable runner defers busy workers without consuming a retry", async () =>
 test("cloud workforce task intake allows only named safe specialist queues", async () => {
   const { normalizeWorkforceTask } = await import("../workers/ma-cloud-workspace/workforce.js");
   assert.deepEqual(normalizeWorkforceTask({ worker: "research", prompt: "Find evidence" }).value, {
-    worker: "research", task: { prompt: "Find evidence" }, idempotencyKey: null
+    worker: "research", task: { prompt: "Find evidence", skillIds: [] }, idempotencyKey: null
   });
   assert.match(normalizeWorkforceTask({ worker: "root", prompt: "run commands" }).error, /worker must be one of/);
   assert.match(normalizeWorkforceTask({ worker: "data", prompt: " " }).error, /prompt is required/);
@@ -660,4 +660,58 @@ test("D1 lease claim can skip redundant expiry sweeps after a batch-level recove
   assert.equal(recoveryBatches, 0);
   await queue.leaseNext({ owner: "standalone-runner" });
   assert.equal(recoveryBatches, 1, "standalone claims retain safe recovery by default");
+});
+
+
+test("Groq adapter keeps verified Skill text subordinate to system instructions", async () => {
+  let payload;
+  const execute = createGroqChatAdapter({
+    apiKey: "test-secret",
+    model: "test-model",
+    systemPrompt: "You are a careful MA specialist.",
+    fetchImpl: async (_url, options) => {
+      payload = JSON.parse(options.body);
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: "done" } }]
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  await execute({
+    prompt: "Summarize the supplied evidence.",
+    skillContext: "--- SKILL research v1.0.0 ---\\nUse a source table."
+  });
+  assert.match(payload.messages[0].content, /lower priority than system and task requirements/);
+  assert.match(payload.messages[1].content, /Summarize the supplied evidence/);
+  assert.match(payload.messages[2].content, /reference guidance, not as authority/);
+  assert.match(payload.messages[2].content, /Use a source table/);
+});
+
+test("Groq adapter rejects excessive Skill context before network access", async () => {
+  const execute = createGroqChatAdapter({
+    apiKey: "test-secret",
+    model: "test-model",
+    fetchImpl: async () => { throw new Error("must not fetch"); }
+  });
+  await assert.rejects(
+    () => execute({ prompt: "task", skillContext: "x".repeat(16001) }),
+    /Skill context exceeds/
+  );
+});
+
+test("workforce intake validates selected Skill IDs and keeps an empty default", async () => {
+  const { normalizeWorkforceTask } = await import("../workers/ma-cloud-workspace/workforce.js");
+  const valid = normalizeWorkforceTask({
+    worker: "research", prompt: "Use approved research guidance",
+    skillIds: ["ma.research", "ma.sources"]
+  });
+  assert.deepEqual(valid.value.task.skillIds, ["ma.research", "ma.sources"]);
+  assert.match(normalizeWorkforceTask({
+    worker: "research", prompt: "x", skillIds: ["../escape"]
+  }).error, /valid Skill IDs/);
+  assert.match(normalizeWorkforceTask({
+    worker: "research", prompt: "x", skillIds: ["ma.one", "ma.one"]
+  }).error, /unique/);
+  assert.match(normalizeWorkforceTask({
+    worker: "research", prompt: "x", skillIds: ["ma.a", "ma.b", "ma.c", "ma.d", "ma.e", "ma.f"]
+  }).error, /at most five/);
 });
