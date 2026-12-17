@@ -53,7 +53,7 @@ def main() -> None:
         db.executescript((MIGRATIONS / migration).read_text(encoding="utf-8"))
 
     # Both migrations are deliberately safe to re-run.
-    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql"):
+    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql", "0005_agent_workforce.sql"):
         db.executescript((MIGRATIONS / migration).read_text(encoding="utf-8"))
 
     assert db.execute(
@@ -110,21 +110,24 @@ def main() -> None:
     )
     db.execute(
         """INSERT INTO worker_task_profiles
-           (task_id, worker_id, status, task_json, result_json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        ("task-1", "research", "completed", '{"query":"test"}', '{"answer":42}',
-         "2026-12-17T00:00:00Z", "2026-12-17T00:00:00Z"),
+           (task_id, worker_id, status, task_json, result_json, error_json, started_at, completed_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("task-1", "research", "completed", '{"query":"test"}', '{"answer":42}', None,
+         "2026-12-17T00:00:00Z", "2026-12-17T00:01:00Z",
+         "2026-12-17T00:00:00Z", "2026-12-17T00:01:00Z"),
     )
     db.execute(
         """INSERT INTO workforce_queue
-           (task_id, worker_id, task_json, status, lease_owner, lease_expires_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        ("queued-1", "research", '{"query":"test"}', "running", "runner-1",
+           (task_id, worker_id, task_json, result_json, status, lease_owner, lease_expires_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("queued-1", "research", '{"query":"test"}', '{"ok":true}', "running", "runner-1",
          "2026-12-17T00:01:00Z", "2026-12-17T00:00:00Z", "2026-12-17T00:00:00Z"),
     )
     assert db.execute("PRAGMA foreign_key_check").fetchall() == [], "Workforce foreign-key check failed"
     assert db.execute("SELECT COUNT(*) FROM worker_memory WHERE worker_id = 'research'").fetchone()[0] == 1
     assert db.execute("SELECT status FROM workforce_queue WHERE task_id = 'queued-1'").fetchone()[0] == "running"
+    assert db.execute("SELECT result_json FROM workforce_queue WHERE task_id = 'queued-1'").fetchone()[0] == '{"ok":true}'
+    assert db.execute("SELECT completed_at FROM worker_task_profiles WHERE task_id = 'task-1'").fetchone()[0] == "2026-12-17T00:01:00Z"
 
     db.close()
     print("PASS: migrations 0003/0004/0005 are additive, re-runnable, and satisfy SQLite constraints")
