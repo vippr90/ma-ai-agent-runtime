@@ -514,11 +514,18 @@ test("D1 Skill security store persists quarantine and denies future use", async 
   // A fresh isolate/store instance reads the same durable deny state.
   const restartedStore = new D1SkillSecurityStore(db);
   assert.equal(await restartedStore.isBlocked("ma.skill"), true);
+  // Two Worker isolates can report the same Skill concurrently; the shared
+  // upsert keeps one row and advances its generation for each transition.
+  await Promise.all([
+    store.quarantine("ma.skill", "Worker A alert"),
+    restartedStore.quarantine("ma.skill", "Worker B alert")
+  ]);
+  assert.equal(state.revision, 3);
   assert.match(statements[0].sql, /ON CONFLICT\(skill_id\) DO UPDATE/);
   await store.recordEvent({ skillId: "ma.skill", worker: "research", severity: "critical", reason: "digest mismatch" });
-  assert.match(statements[1].sql, /INSERT INTO skill_security_events/);
+  assert.match(statements[3].sql, /INSERT INTO skill_security_events/);
   await assert.rejects(() => store.clearAfterReview("ma.skill"), /Explicit security review/);
-  assert.equal((await store.clearAfterReview("ma.skill", { reviewed: true, expectedRevision: 1 })).status, "active");
+  assert.equal((await store.clearAfterReview("ma.skill", { reviewed: true, expectedRevision: 3 })).status, "active");
 });
 
 
