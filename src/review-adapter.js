@@ -7,7 +7,9 @@ export function createJsonReviewAdapter({ execute, criteria = "Check factual sup
   if (store) store.ensureWorker({ worker: workerName, role: "Independent quality review", provider: "groq", model });
   return async function review({ task, result, taskId, worker, role }) {
     store?.saveTask?.(workerName, taskId, { status: "reviewing", subjectWorker: worker, task: structuredClone(task) });
-    const response = await execute({
+    let response;
+    try {
+      response = await execute({
       prompt: [
         "You are an independent quality reviewer. Do not rewrite the work.",
         criteria,
@@ -15,7 +17,12 @@ export function createJsonReviewAdapter({ execute, criteria = "Check factual sup
         "Approve only if the result satisfies the task and is supported by the supplied evidence.",
         JSON.stringify({ taskId, worker, role, task, result })
       ].join("\n\n")
-    }, { taskId, worker: "quality-reviewer", role: "Independent quality review" });
+      }, { taskId, worker: workerName, role: "Independent quality review" });
+    } catch (error) {
+      store?.saveTask?.(workerName, taskId, { status: "failed", error: { message: String(error?.message ?? error).slice(0, 500) } });
+      store?.appendMemory?.(workerName, { type: "review.failed", taskId, message: String(error?.message ?? error).slice(0, 500) });
+      throw error;
+    }
     const raw = response?.content;
     if (typeof raw !== "string") {
       const verdict = { approved: false, notes: "Reviewer returned no text verdict" };
