@@ -9,6 +9,12 @@ export class PolicyEngine {
     this.requireApprovalFor = new Set(requireApprovalFor);
   }
 
+  requiresApproval(toolName) {
+    if (this.deny.has(toolName)) return false;
+    if (this.mode === "restricted" && !this.allow.has(toolName)) return false;
+    return this.mode === "confirm" || this.requireApprovalFor.has(toolName);
+  }
+
   evaluate(tool, context = {}) {
     if (this.deny.has(tool.name)) return { decision: "deny", reason: "Tool is explicitly denied" };
     if (this.mode === "restricted" && !this.allow.has(tool.name)) {
