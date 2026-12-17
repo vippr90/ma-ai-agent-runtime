@@ -25,6 +25,16 @@ export class D1SkillSecurityStore {
     } : { skillId, status: "active", reason: "", updatedAt: null, quarantinedAt: null };
   }
 
+  async countRecentEvents(skillId, since) {
+    if (!validId(skillId) || typeof since !== "string" || !Number.isFinite(Date.parse(since))) {
+      throw new TypeError("valid skillId and since timestamp are required");
+    }
+    const row = await this.db.prepare(
+      "SELECT COUNT(*) AS count FROM skill_security_events WHERE skill_id=? AND created_at>=?"
+    ).bind(skillId, since).first();
+    return Number(row?.count ?? 0);
+  }
+
   async recordEvent({ skillId, worker = "unknown", severity = "policy", reason = "" } = {}) {
     if (!validId(skillId)) throw new TypeError("valid skillId is required");
     if (!["policy", "critical"].includes(severity)) throw new TypeError("invalid severity");
@@ -42,8 +52,10 @@ export class D1SkillSecurityStore {
       (skill_id, status, reason, updated_at, quarantined_at)
       VALUES (?, 'quarantined', ?, ?, ?)
       ON CONFLICT(skill_id) DO UPDATE SET
-        status='quarantined', reason=excluded.reason,
-        updated_at=excluded.updated_at, quarantined_at=excluded.quarantined_at`)
+        status=CASE WHEN skill_security_state.status='revoked' THEN 'revoked' ELSE 'quarantined' END,
+        reason=CASE WHEN skill_security_state.status='revoked' THEN skill_security_state.reason ELSE excluded.reason END,
+        updated_at=excluded.updated_at,
+        quarantined_at=COALESCE(skill_security_state.quarantined_at, excluded.quarantined_at)`)
       .bind(skillId, String(reason).slice(0, 500), timestamp, timestamp).run();
     return this.get(skillId);
   }
