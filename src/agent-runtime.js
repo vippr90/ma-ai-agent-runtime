@@ -119,14 +119,24 @@ export class AgentRuntime {
       try {
         output = await tool.execute(step.input ?? {}, { taskId: state.taskId, step: index + 1 });
       } catch (error) {
+        // A rejected tool promise does not prove that no external side effect
+        // occurred. Treat the outcome as uncertain and require reconciliation.
         this.#pending.delete(state.taskId);
-        state.status = "failed";
-        state.executionState = "idle";
-        state.currentStep = null;
-        this.#emit(state, { type: "tool.failed", step: index + 1, tool: tool.name, error: error.message });
-        this.#emit(state, { type: "task.failed", step: index + 1 });
+        state.status = "interrupted";
+        state.executionState = "uncertain";
+        state.currentStep = index;
+        this.#emit(state, {
+          type: "task.interrupted",
+          step: index + 1,
+          tool: tool.name,
+          reason: "Tool execution rejected; external side effects may have occurred.",
+          error: { name: error?.name ?? "Error", message: error?.message ?? String(error) }
+        });
         await this.#persist(state);
-        return this.#result(state, "failed", { error: { name: error.name, message: error.message } });
+        return this.#result(state, "interrupted", {
+          recovery: "manual_reconciliation_required",
+          error: { name: error?.name ?? "Error", message: error?.message ?? String(error) }
+        });
       }
       // Keep persistence outside the tool-error handler: a storage failure after
       // a successful side effect must remain an uncertain in-flight state.
