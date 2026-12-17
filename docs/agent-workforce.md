@@ -22,7 +22,9 @@ import {
 const store = new D1AgentStore(env.MA_DB);
 const apiKey = env.GROQ_API_KEY; // Cloudflare Worker secret; never commit it
 
-const checkerAdapter = createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-20b" });\n\nconst workforce = new AgentWorkforce({
+const checkerAdapter = createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-20b" });
+
+const workforce = new AgentWorkforce({
   maxConcurrent: 3,
   store,
   reviewer: createJsonReviewAdapter({ execute: checkerAdapter, store, model: "openai/gpt-oss-20b" })
@@ -35,14 +37,14 @@ await workforce.register({
   model: "openai/gpt-oss-120b",
   execute: createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-120b" })
 });
-workforce.register({
+await workforce.register({
   name: "data",
   role: "Data extraction and analysis",
   provider: "groq",
   model: "qwen/qwen3.8-27b",
   execute: createGroqChatAdapter({ apiKey, model: "qwen/qwen3.8-27b" })
 });
-workforce.register({
+await workforce.register({
   name: "clerk",
   role: "Task preparation, formatting and routine administration",
   provider: "groq",
