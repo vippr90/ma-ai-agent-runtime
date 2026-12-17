@@ -69,6 +69,20 @@ await runner.runOne();
 
 The model IDs above are examples from the provider's published model catalog, not a guarantee that a given account currently has access. Verify the account's available models and rate limits before use. Do not send confidential or personal data to a provider unless the data terms and user authorization permit it.
 
+
+## Cloud background execution (feature-gated)
+
+The existing `workers/ma-cloud-workspace/index.js` now exposes:
+- `POST /api/workforce/tasks` to enqueue a prompt for `research`, `data`, or `clerk`.
+- `GET /api/workforce/tasks` to inspect queue state, optionally filtered by status.
+- A scheduled handler that can claim up to three jobs concurrently and hand each to the workforce.
+
+All routes require the existing admin bearer token. Processing is disabled unless `MA_WORKFORCE_ENABLED` is exactly `"true"`; the scheduled handler also requires `GROQ_API_KEY`. Role-specific model IDs can be overridden with `MA_RESEARCH_MODEL`, `MA_DATA_MODEL`, `MA_CLERK_MODEL`, and `MA_CHECKER_MODEL`. The default model is GPT-OSS 20B. Set provider credentials only as Worker secrets.
+
+A temporary worker-capacity conflict returns a task to the queue without consuming its retry budget. A reclaimed lease can resume interrupted task records; a previously persisted completed result is reconciled rather than executed twice. The queue uses a single conditional SQL claim to prevent two runners from claiming the same queued row.
+
+This is code-ready but NOT activated. No cron trigger, secret, feature flag, migration, Worker setting, or deployment has been changed. Before enabling it, verify the existing D1 database and its billing eligibility, apply migration 0005 only to a backed-up disposable/staging database first, confirm the scheduled-trigger quota is free for the account, configure the secret, and run restart/concurrency/lease-expiry tests. A scheduled trigger must be configured separately; merely having a `scheduled()` handler does not make the Worker run periodically.
+
 ## Provider eligibility and current activation state
 
 Groq documents an OpenAI-compatible chat endpoint and API-key authentication. Its free-plan limits are account/model-specific; the provider's live Limits page is authoritative. Groq says inference inputs/outputs are not retained by default, with limited exceptions for reliability/abuse monitoring. A free account/API key has not been supplied to this repository, so the adapter is ready but no live model call has been activated. Do not upgrade to a paid tier or attach a payment method.
