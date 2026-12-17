@@ -511,6 +511,9 @@ test("D1 Skill security store persists quarantine and denies future use", async 
   assert.equal(await store.isBlocked("ma.skill"), false);
   await store.quarantine("ma.skill", "Repeated policy violations");
   assert.equal(await store.isBlocked("ma.skill"), true);
+  // A fresh isolate/store instance reads the same durable deny state.
+  const restartedStore = new D1SkillSecurityStore(db);
+  assert.equal(await restartedStore.isBlocked("ma.skill"), true);
   assert.match(statements[0].sql, /ON CONFLICT\(skill_id\) DO UPDATE/);
   await store.recordEvent({ skillId: "ma.skill", worker: "research", severity: "critical", reason: "digest mismatch" });
   assert.match(statements[1].sql, /INSERT INTO skill_security_events/);
