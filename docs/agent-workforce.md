@@ -16,20 +16,16 @@ The Groq adapter uses native `fetch`; no additional runtime package is installed
 ```js
 import {
   AgentWorkforce, InMemoryAgentStore,
-  createGroqChatAdapter, InMemoryTaskQueue
+  createGroqChatAdapter, createJsonReviewAdapter, InMemoryTaskQueue
 } from "./src/index.js";
 
 const store = new InMemoryAgentStore();
 const apiKey = process.env.GROQ_API_KEY; // store only as a secret, never in source control
 
-const workforce = new AgentWorkforce({
+const checkerAdapter = createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-20b" });\n\nconst workforce = new AgentWorkforce({
   maxConcurrent: 3,
   store,
-  reviewer: async ({ task, result, worker }) => {
-    // Connect a separately configured checker model here.
-    // Return approved:true only when the evidence and output pass.
-    return await checkerAdapter({ prompt: JSON.stringify({ task, result, worker }) });
-  }
+  reviewer: createJsonReviewAdapter({ execute: checkerAdapter })
 });
 
 workforce.register({
