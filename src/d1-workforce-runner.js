@@ -5,7 +5,8 @@
 export class D1WorkforceRunner {
   constructor({
     queue, workforce, owner, leaseMs = 240000,
-    heartbeatIntervalMs = Math.max(250, Math.floor(leaseMs / 3))
+    heartbeatIntervalMs = Math.max(250, Math.floor(leaseMs / 3)),
+    recoverExpiredBeforeClaim = true
   } = {}) {
     if (!queue || typeof queue.leaseNext !== "function") throw new TypeError("durable queue is required");
     if (!workforce || typeof workforce.delegate !== "function") throw new TypeError("workforce is required");
@@ -16,15 +17,20 @@ export class D1WorkforceRunner {
     if (!Number.isInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 1 || heartbeatIntervalMs >= leaseMs) {
       throw new TypeError("heartbeatIntervalMs must be positive and shorter than leaseMs");
     }
+    if (typeof recoverExpiredBeforeClaim !== "boolean") throw new TypeError("recoverExpiredBeforeClaim must be a boolean");
     this.queue = queue;
     this.workforce = workforce;
     this.owner = owner.trim();
     this.leaseMs = leaseMs;
     this.heartbeatIntervalMs = heartbeatIntervalMs;
+    this.recoverExpiredBeforeClaim = recoverExpiredBeforeClaim;
   }
 
   async runOne() {
-    const item = await this.queue.leaseNext({ owner: this.owner, leaseMs: this.leaseMs });
+    const item = await this.queue.leaseNext({
+      owner: this.owner, leaseMs: this.leaseMs,
+      recoverExpiredBeforeClaim: this.recoverExpiredBeforeClaim
+    });
     if (!item) return { status: "idle" };
 
     const controller = new AbortController();
