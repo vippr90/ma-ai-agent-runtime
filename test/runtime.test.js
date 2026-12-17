@@ -527,7 +527,7 @@ test("role-bound Worker AgentRuntime factory requires the complete security boun
   assert.throws(() => createWorkerAgentRuntime({
     workerRole: "root", tools, policy: new PolicyEngine({ mode: "open" }),
     registry, securityStore, workerPolicy, monitor
-  }), /valid Worker role/);
+  }), /Worker role is not present in the host permission policy/);
 });
 
 
