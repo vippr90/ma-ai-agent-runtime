@@ -17,7 +17,7 @@ const decode = (row) => row ? ({
 
 export class D1TaskQueue {
   constructor(db, { maxTaskBytes = 32 * 1024 } = {}) {
-    if (!db || typeof db.prepare !== "function") throw new TypeError("A Cloudflare D1 binding is required");
+    if (!db || typeof db.prepare !== "function" || typeof db.batch !== "function") throw new TypeError("A Cloudflare D1 binding with batch transactions is required");
     this.db = db;
     this.maxTaskBytes = maxTaskBytes;
   }
@@ -73,13 +73,19 @@ export class D1TaskQueue {
       throw new TypeError("Task result exceeds configured size limit or is not JSON serializable");
     }
     const timestamp = isoNow();
-    const updated = await this.db.prepare(`UPDATE workforce_queue SET status='completed', result_json=?,
-      last_error_json=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=?
-      WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
-      .bind(resultJson, timestamp, required(taskId, "taskId"), required(owner, "lease owner"), timestamp).run();
-    if (!updated.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
-    await this.db.prepare("UPDATE worker_task_profiles SET result_json=?, status='completed', updated_at=? WHERE worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?) AND task_id=?")
-      .bind(resultJson, timestamp, taskId, taskId).run();
+    const id = required(taskId, "taskId");
+    const leaseOwner = required(owner, "lease owner");
+    const results = await this.db.batch([
+      this.db.prepare(`UPDATE workforce_queue SET status='completed', result_json=?,
+        last_error_json=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=?
+        WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
+        .bind(resultJson, timestamp, id, leaseOwner, timestamp),
+      this.db.prepare(`UPDATE worker_task_profiles SET result_json=?, status='completed', updated_at=?
+        WHERE task_id=? AND EXISTS (SELECT 1 FROM workforce_queue
+          WHERE task_id=? AND status='completed' AND result_json=? AND updated_at=?)`)
+        .bind(resultJson, timestamp, id, id, resultJson, timestamp)
+    ]);
+    if (!results[0]?.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
     return this.get(taskId);
   }
 
@@ -90,24 +96,40 @@ export class D1TaskQueue {
       throw new TypeError("Task review payload exceeds configured size limit");
     }
     const workerTaskStatus = review?.status === "rejected" ? "rejected" : "needs_review";
-    const updated = await this.db.prepare(`UPDATE workforce_queue SET status='needs_review', result_json=?,
-      lease_owner=NULL, lease_expires_at=NULL, updated_at=?
-      WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
-      .bind(resultJson, timestamp, required(taskId, "taskId"), required(owner, "lease owner"), timestamp).run();
-    if (!updated.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
-    await this.db.prepare("UPDATE worker_task_profiles SET status=?, result_json=?, review_json=?, updated_at=? WHERE worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?) AND task_id=?")
-      .bind(workerTaskStatus, JSON.stringify(result), JSON.stringify(review), timestamp, taskId, taskId).run();
+    const id = required(taskId, "taskId");
+    const leaseOwner = required(owner, "lease owner");
+    const resultOnlyJson = JSON.stringify(result);
+    const reviewJson = JSON.stringify(review);
+    const results = await this.db.batch([
+      this.db.prepare(`UPDATE workforce_queue SET status='needs_review', result_json=?,
+        lease_owner=NULL, lease_expires_at=NULL, updated_at=?
+        WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
+        .bind(resultJson, timestamp, id, leaseOwner, timestamp),
+      this.db.prepare(`UPDATE worker_task_profiles SET status=?, result_json=?, review_json=?, updated_at=?
+        WHERE task_id=? AND EXISTS (SELECT 1 FROM workforce_queue
+          WHERE task_id=? AND status='needs_review' AND result_json=? AND updated_at=?)`)
+        .bind(workerTaskStatus, resultOnlyJson, reviewJson, timestamp, id, id, resultJson, timestamp)
+    ]);
+    if (!results[0]?.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
     return this.get(taskId);
   }
 
   async defer(taskId, owner) {
     const timestamp = isoNow();
-    const updated = await this.db.prepare(`UPDATE workforce_queue
-      SET status='queued', attempt_count=MAX(attempt_count-1, 0),
-      lease_owner=NULL, lease_expires_at=NULL, updated_at=?
-      WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
-      .bind(timestamp, required(taskId, "taskId"), required(owner, "lease owner"), timestamp).run();
-    if (!updated.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
+    const id = required(taskId, "taskId");
+    const leaseOwner = required(owner, "lease owner");
+    const results = await this.db.batch([
+      this.db.prepare(`UPDATE workforce_queue
+        SET status='queued', attempt_count=MAX(attempt_count-1, 0),
+        lease_owner=NULL, lease_expires_at=NULL, updated_at=?
+        WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
+        .bind(timestamp, id, leaseOwner, timestamp),
+      this.db.prepare(`UPDATE worker_task_profiles SET status='queued', updated_at=?
+        WHERE task_id=? AND EXISTS (SELECT 1 FROM workforce_queue
+          WHERE task_id=? AND status='queued' AND updated_at=? AND lease_owner IS NULL)`)
+        .bind(timestamp, id, id, timestamp)
+    ]);
+    if (!results[0]?.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
     return this.get(taskId);
   }
 
@@ -119,24 +141,35 @@ export class D1TaskQueue {
     const status = item.attempts < item.maxAttempts ? "queued" : "failed";
     const timestamp = isoNow();
     const errorJson = JSON.stringify({ name: error?.name ?? "Error", message: String(error?.message ?? error).slice(0, 1000) });
-    const updated = await this.db.prepare(`UPDATE workforce_queue SET status=?, last_error_json=?,
-      lease_owner=NULL, lease_expires_at=NULL, updated_at=?
-      WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
-      .bind(status, errorJson, timestamp, taskId, owner, timestamp).run();
-    if (!updated.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
+    const results = await this.db.batch([
+      this.db.prepare(`UPDATE workforce_queue SET status=?, last_error_json=?,
+        lease_owner=NULL, lease_expires_at=NULL, updated_at=?
+        WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
+        .bind(status, errorJson, timestamp, taskId, owner, timestamp),
+      this.db.prepare(`UPDATE worker_task_profiles SET status=?, error_json=?, updated_at=?
+        WHERE task_id=? AND EXISTS (SELECT 1 FROM workforce_queue
+          WHERE task_id=? AND status=? AND updated_at=? AND lease_owner IS NULL)`)
+        .bind(status, errorJson, timestamp, taskId, taskId, status, timestamp)
+    ]);
+    if (!results[0]?.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
     return this.get(taskId);
   }
 
   async recoverExpired() {
     const timestamp = isoNow();
-    const result = await this.db.prepare(`UPDATE workforce_queue
-      SET status=CASE WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
-      lease_owner=NULL, lease_expires_at=NULL, updated_at=?
-      WHERE status='running' AND lease_expires_at <= ?`).bind(timestamp, timestamp).run();
-    const recovered = result.meta?.changes ?? 0;
-    await this.db.prepare("UPDATE worker_task_profiles SET status = ?, updated_at = ? WHERE task_id IN (SELECT task_id FROM workforce_queue WHERE status = ? AND updated_at = ?)")
-      .bind("failed", timestamp, "failed", timestamp).run();
-    return recovered;
+    const results = await this.db.batch([
+      this.db.prepare(`UPDATE workforce_queue
+        SET status=CASE WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
+        lease_owner=NULL, lease_expires_at=NULL, updated_at=?
+        WHERE status='running' AND lease_expires_at <= ?`).bind(timestamp, timestamp),
+      this.db.prepare(`UPDATE worker_task_profiles SET status=(
+          SELECT status FROM workforce_queue WHERE workforce_queue.task_id=worker_task_profiles.task_id
+        ), updated_at=?
+        WHERE task_id IN (SELECT task_id FROM workforce_queue
+          WHERE status IN ('queued','failed') AND updated_at=? AND lease_owner IS NULL)`)
+        .bind(timestamp, timestamp)
+    ]);
+    return results[0]?.meta?.changes ?? 0;
   }
 
   async get(taskId) {
@@ -145,7 +178,9 @@ export class D1TaskQueue {
   }
 
   async list({ status = null, limit = 100 } = {}) {
-    if (!Number.isInteger(limit) || limit < 1) throw new TypeError("limit must be positive");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new TypeError("limit must be between 1 and 1000");
+    const allowedStatuses = new Set(["queued", "running", "needs_review", "completed", "failed", "cancelled"]);
+    if (status !== null && !allowedStatuses.has(status)) throw new TypeError("Unsupported queue status");
     const result = status
       ? await this.db.prepare("SELECT * FROM workforce_queue WHERE status=? ORDER BY priority DESC, created_at ASC LIMIT ?").bind(status, limit).all()
       : await this.db.prepare("SELECT * FROM workforce_queue ORDER BY priority DESC, created_at ASC LIMIT ?").bind(limit).all();
