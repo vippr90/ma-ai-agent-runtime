@@ -9,6 +9,7 @@ async function inputDigest(input) {
 export class AgentRuntime {
   #pending = new Map();
   #running = new Set();
+  #controllers = new Map();
 
   constructor({ tools, policy, maxSteps = 8, onEvent = () => {}, verifyApproval = async () => false, authorizeTool = async () => false, workerRole = null }) {
     if (!tools || !policy) throw new TypeError("tools and policy are required");
@@ -28,9 +29,13 @@ export class AgentRuntime {
     this.workerRole = workerRole;
   }
 
-  async run({ taskId, steps } = {}) {
+  async run({ taskId, steps, signal } = {}) {
     if (!taskId || typeof taskId !== "string") throw new TypeError("taskId is required");
     if (!Array.isArray(steps)) throw new TypeError("steps must be an array");
+    if (signal !== undefined && (!signal || typeof signal.addEventListener !== "function" || typeof signal.aborted !== "boolean")) {
+      throw new TypeError("signal must be an AbortSignal");
+    }
+    if (signal?.aborted) throw new DOMException("Task aborted", "AbortError");
     if (steps.length > this.maxSteps) throw new StepLimitError(this.maxSteps);
     if (this.#pending.has(taskId) || this.#running.has(taskId)) {
       throw new TypeError(`Task is already active: ${taskId}`);
@@ -46,12 +51,18 @@ export class AgentRuntime {
       }
       this.tools.get(step.tool);
     }
-    const state = { taskId, steps: plan, index: 0, results: [], audit: [] };
+    const controller = new AbortController();
+    const relayAbort = () => controller.abort(signal?.reason);
+    signal?.addEventListener("abort", relayAbort, { once: true });
+    const state = { taskId, steps: plan, index: 0, results: [], audit: [], signal: controller.signal };
+    this.#controllers.set(taskId, controller);
     this.#running.add(taskId);
     try {
       this.#emit(state, { type: "task.started", stepCount: steps.length });
       return await this.#continue(state);
     } finally {
+      signal?.removeEventListener("abort", relayAbort);
+      this.#controllers.delete(taskId);
       this.#running.delete(taskId);
     }
   }
@@ -60,15 +71,24 @@ export class AgentRuntime {
     const state = this.#pending.get(taskId);
     if (!state) throw new TypeError(`No task is awaiting approval: ${taskId}`);
     if (this.#running.has(taskId)) throw new TypeError(`Task is already active: ${taskId}`);
+    const controller = new AbortController();
+    state.signal = controller.signal;
+    this.#controllers.set(taskId, controller);
     this.#running.add(taskId);
     try {
       return await this.#continue(state, approval);
     } finally {
+      this.#controllers.delete(taskId);
       this.#running.delete(taskId);
     }
   }
 
   cancel(taskId) {
+    const controller = this.#controllers.get(taskId);
+    if (controller && !controller.signal.aborted) {
+      controller.abort(new DOMException("Task cancelled", "AbortError"));
+      return true;
+    }
     const state = this.#pending.get(taskId);
     if (!state || this.#running.has(taskId)) return false;
     this.#pending.delete(taskId);
@@ -178,16 +198,28 @@ export class AgentRuntime {
         // Invoke immediately after the final authorization check. Emit the
         // observer event only after invocation so a synchronous observer
         // cannot revoke the Skill in the gap before the side effect begins.
-        const pendingExecution = tool.execute(step.input ?? {}, { taskId: state.taskId, step: index + 1 });
+        if (state.signal?.aborted) throw state.signal.reason ?? new DOMException("Task aborted", "AbortError");
+        const pendingExecution = tool.execute(step.input ?? {}, {
+          taskId: state.taskId, step: index + 1, signal: state.signal
+        });
         executionInvoked = true;
         this.#emit(state, { type: "tool.started", step: index + 1, tool: tool.name });
         const output = await pendingExecution;
         state.results.push({ step: index + 1, tool: tool.name, output });
         this.#emit(state, { type: "tool.completed", step: index + 1, tool: tool.name });
         state.index += 1;
-        approval = undefined; // approvals are single-use and bound to one exact input digest
+        approval = undefined;
+        if (state.signal?.aborted) {
+          this.#pending.delete(state.taskId);
+          this.#emit(state, { type: "task.cancelled", step: state.index + 1, reason: "Cancellation requested during tool execution" });
+          return { status: "cancelled", taskId: state.taskId, results: [...state.results], audit: [...state.audit] };
+        } // approvals are single-use and bound to one exact input digest
       } catch (error) {
         this.#pending.delete(state.taskId);
+        if (state.signal?.aborted || error?.name === "AbortError") {
+          this.#emit(state, { type: "task.cancelled", step: index + 1, tool: tool.name });
+          return { status: "cancelled", taskId: state.taskId, results: [...state.results], audit: [...state.audit] };
+        }
         if (!executionInvoked) {
           this.#emit(state, { type: "tool.started", step: index + 1, tool: tool.name });
         }
