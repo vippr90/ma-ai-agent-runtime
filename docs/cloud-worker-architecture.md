@@ -76,7 +76,7 @@ These are role capability ceilings, not automatic tool grants. A second host-own
 
 `createWorkerAgentRuntime` binds a runtime instance to one fixed Worker role and requires the registry-backed authorizer. Skill-tagged steps are checked against: persistent quarantine state, current registry enablement/trust/integrity, the role capability ceiling, and the exact host capability-to-tool mapping. Host-originated steps without a Skill identity continue through the ordinary AgentRuntime policy.
 
-The isolation monitor records policy violations per Skill in a rolling ten-minute window. Three policy violations quarantine that Skill; an integrity, digest, manifest-tampering or static-block signal quarantines immediately. Quarantine is persisted in D1 before attempting to disable the Skill descriptor in object storage. Persistent quarantine is checked before every Skill load/tool authorization, so a Worker restart does not silently restore trust. The authenticated API provides:
+The isolation monitor records policy violations per Skill in D1 and counts them across Worker restarts in a rolling ten-minute window. Three policy violations quarantine that Skill; an integrity, digest, manifest-tampering or static-block signal quarantines immediately. Quarantine is persisted in D1 before attempting to disable the Skill descriptor in object storage. Persistent quarantine is checked before every Skill load/tool authorization, so a Worker restart does not silently restore trust. The authenticated API provides:
 - `GET /api/skills/{id}/security` to inspect security status;
 - `POST /api/skills/{id}/quarantine` to manually revoke use and quarantine a Skill.
 
