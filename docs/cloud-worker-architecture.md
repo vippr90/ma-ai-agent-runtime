@@ -34,7 +34,7 @@ The intended cloud data path is:
 5. Workforce tasks may select up to five Skill IDs. The Worker verifies each Skill is enabled, trusted, integrity-valid and not statically blocked before enqueueing; the runner repeats those checks immediately before use. Only the manifest entry text is loaded, with an 8 KiB per-Skill and 16 KiB combined context limit.
 6. Skill text is passed to the model as a separate, lower-priority reference message. System instructions explicitly prohibit it from overriding system/task rules or requesting secrets and unauthorized actions. Skills are guidance, not executable code or registered tools.
 
-The canonical Worker imports the cloud-safe package subpaths from the Skill Registry repository, pinned to immutable commit `d20816ad3d0790ce8b7b7be3905b63f166fd6e8e`. CI installs that exact revision before running Worker tests. The Workforce task API accepts an optional `skillIds` array (maximum five unique IDs); invalid, disabled, untrusted or modified Skills are rejected. The scheduled runner re-verifies them at execution time, so disabling a Skill after enqueue also blocks its use. The Worker exposes authenticated routes: `GET/POST /api/skills` and `POST /api/skills/{id}/enable|disable`. The routes require both `MA_SKILL_REGISTRY_ENABLED=true` and an existing R2 binding named `SKILLS`; otherwise they fail closed. The R2 binding is intentionally absent from Wrangler configuration until account eligibility and billing are verified.
+The canonical Worker imports the cloud-safe package subpaths from the Skill Registry repository, pinned to immutable commit `50f34c709f9445851edafbd75a738ecedba9cf1c`. CI installs that exact revision before running Worker tests. The Workforce task API accepts an optional `skillIds` array (maximum five unique IDs); invalid, disabled, untrusted or modified Skills are rejected. The scheduled runner re-verifies them at execution time, so disabling a Skill after enqueue also blocks its use. The Worker exposes authenticated routes: `GET/POST /api/skills` and `POST /api/skills/{id}/enable|disable`. The routes require both `MA_SKILL_REGISTRY_ENABLED=true` and an existing R2 binding named `SKILLS`; otherwise they fail closed. The R2 binding is intentionally absent from Wrangler configuration until account eligibility and billing are verified.
 
 ## Deployment and billing gates
 
@@ -50,3 +50,16 @@ The descriptor-last approach prevents partially uploaded packages from appearing
 installed, but concurrent installs for the same Skill ID must be serialized by the caller.
 A transactional catalogue (for example, an already-authorized database) is a future
 hardening step; no automatic data deletion or retention policy is introduced here.
+
+
+## Skill Capability Layer
+
+The Agent Runtime now has a host-owned `SkillCapabilityPolicy`:
+- Skill manifest capability labels are requests, not grants.
+- A host-maintained mapping binds each capability label to exact registered tool names.
+- A Skill must be explicitly enabled and trusted, carry a valid SHA-256 digest, and declare the matching capability label.
+- The runtime invokes an asynchronous `authorizeTool` gate before a Skill-tagged step can execute. Missing, stale, untrusted, disabled, or unmapped Skills fail closed.
+- The registry-backed authorizer reloads and re-verifies the Skill on each attempted tool call; it does not trust model-supplied capability metadata.
+- Host-originated steps without a `skillId` retain existing behavior. Skill-originated steps must include their verified Skill identity.
+
+This is a security foundation, not an activation of arbitrary Skill tools. No default capability-to-tool grants are configured. No Skill code is executed, no tool is dynamically registered, and no additional Cloudflare resource is required. Before production use, each proposed capability mapping must be reviewed against the actual registered tool, its input schema, side effects, data boundary and approval policy.
