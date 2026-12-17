@@ -401,3 +401,37 @@ test("durable workforce can resume a queued profile after queue-finalization ret
   assert.deepEqual(result.result, { run: 1 });
   assert.equal(runs, 1);
 });
+
+
+test("D1 queue enqueue treats identical task IDs as idempotent and rejects payload conflicts", async () => {
+  const row = {
+    task_id: "stable-task", worker_id: "research", task_json: '{"prompt":"same"}',
+    result_json: null, status: "queued", priority: 0, attempt_count: 0, max_attempts: 3,
+    lease_owner: null, lease_expires_at: null, last_error_json: null,
+    created_at: "2026-12-17T00:00:00.000Z", updated_at: "2026-12-17T00:00:00.000Z"
+  };
+  const db = {
+    prepare(sql) {
+      return {
+        sql, bind() { return this; },
+        first: async () => row
+      };
+    },
+    async batch() { return []; }
+  };
+  const { D1TaskQueue } = await import("../src/d1-task-queue.js");
+  const queue = new D1TaskQueue(db);
+  const replay = await queue.enqueue({ taskId: "stable-task", worker: "research", task: { prompt: "same" } });
+  assert.equal(replay.idempotentReplay, true);
+  await assert.rejects(
+    () => queue.enqueue({ taskId: "stable-task", worker: "research", task: { prompt: "different" } }),
+    (error) => error.code === "IDEMPOTENCY_CONFLICT"
+  );
+});
+
+test("workforce API validates idempotency keys before deriving durable task IDs", async () => {
+  const { normalizeWorkforceTask } = await import("../workers/ma-cloud-workspace/workforce.js");
+  const valid = normalizeWorkforceTask({ worker: "research", prompt: "Find evidence" }, "request-123");
+  assert.equal(valid.value.idempotencyKey, "request-123");
+  assert.match(normalizeWorkforceTask({ worker: "research", prompt: "Find evidence" }, "bad key").error, /idempotency_key/);
+});
