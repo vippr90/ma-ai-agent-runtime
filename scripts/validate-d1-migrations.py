@@ -49,12 +49,16 @@ def main() -> None:
     ).fetchall()
     original_columns = [row[1] for row in db.execute("PRAGMA table_info(tasks)")]
 
-    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql", "0005_agent_workforce.sql", "0006_skill_security.sql"):
+    additive_migrations = ("0003_task_approvals.sql", "0004_durable_workflow_state.sql", "0005_agent_workforce.sql", "0006_skill_security.sql")
+    for migration in (*additive_migrations, "0007_skill_security_revision.sql"):
         db.executescript((MIGRATIONS / migration).read_text(encoding="utf-8"))
 
-    # Both migrations are deliberately safe to re-run.
-    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql", "0005_agent_workforce.sql", "0006_skill_security.sql"):
+    # The CREATE TABLE migrations are deliberately safe to re-run. SQLite's
+    # ADD COLUMN migration is applied exactly once, as in a numbered D1 ledger.
+    for migration in additive_migrations:
         db.executescript((MIGRATIONS / migration).read_text(encoding="utf-8"))
+    security_columns = {row[1] for row in db.execute("PRAGMA table_info(skill_security_state)")}
+    assert "revision" in security_columns, "Skill security revision migration was not applied"
 
     assert db.execute(
         "SELECT id, title, status, created_at, updated_at FROM tasks"
@@ -375,17 +379,55 @@ def main() -> None:
     assert db.execute(
         "SELECT COUNT(*) FROM skill_security_events WHERE skill_id='ma.suspicious' AND severity='critical'"
     ).fetchone()[0] == 1
+    # Mirror the D1 store's atomic upserts: each security transition advances
+    # a monotonic generation, and a stale restoration cannot clear a newer revoke.
     db.execute(
-        """UPDATE skill_security_state SET status='revoked', reason='Administrator revocation'
-           WHERE skill_id='ma.suspicious'"""
+        """INSERT INTO skill_security_state
+           (skill_id, status, reason, updated_at, quarantined_at, revision)
+           VALUES ('ma.suspicious', 'quarantined', 'repeat quarantine', '2026-12-18T00:01:00Z',
+                   '2026-12-18T00:01:00Z', 1)
+           ON CONFLICT(skill_id) DO UPDATE SET
+             status=CASE WHEN skill_security_state.status='revoked' THEN 'revoked' ELSE 'quarantined' END,
+             reason=CASE WHEN skill_security_state.status='revoked' THEN skill_security_state.reason ELSE excluded.reason END,
+             updated_at=excluded.updated_at,
+             quarantined_at=COALESCE(skill_security_state.quarantined_at, excluded.quarantined_at),
+             revision=skill_security_state.revision+1"""
     )
     assert db.execute(
-        "SELECT status FROM skill_security_state WHERE skill_id='ma.suspicious'"
-    ).fetchone()[0] == "revoked"
+        "SELECT revision FROM skill_security_state WHERE skill_id='ma.suspicious'"
+    ).fetchone()[0] == 1
+    db.execute(
+        """INSERT INTO skill_security_state
+           (skill_id, status, reason, updated_at, quarantined_at, revision)
+           VALUES ('ma.suspicious', 'revoked', 'Administrator revocation', '2026-12-18T00:02:00Z',
+                   '2026-12-18T00:02:00Z', 1)
+           ON CONFLICT(skill_id) DO UPDATE SET
+             status='revoked', reason=excluded.reason, updated_at=excluded.updated_at,
+             quarantined_at=excluded.quarantined_at,
+             revision=skill_security_state.revision+1"""
+    )
+    assert db.execute(
+        "SELECT status, revision FROM skill_security_state WHERE skill_id='ma.suspicious'"
+    ).fetchone() == ("revoked", 2)
+    stale_restore = db.execute(
+        """UPDATE skill_security_state SET status='active', reason='reviewed', updated_at='2026-12-18T00:03:00Z',
+             quarantined_at=NULL, revision=revision+1
+           WHERE skill_id='ma.suspicious' AND revision=1 AND status IN ('quarantined', 'revoked')"""
+    )
+    assert stale_restore.rowcount == 0, "A stale review must not clear a newer revoke"
+    valid_restore = db.execute(
+        """UPDATE skill_security_state SET status='active', reason='reviewed', updated_at='2026-12-18T00:04:00Z',
+             quarantined_at=NULL, revision=revision+1
+           WHERE skill_id='ma.suspicious' AND revision=2 AND status IN ('quarantined', 'revoked')"""
+    )
+    assert valid_restore.rowcount == 1, "A current reviewed restoration should succeed"
+    assert db.execute(
+        "SELECT status, revision FROM skill_security_state WHERE skill_id='ma.suspicious'"
+    ).fetchone() == ("active", 3)
     assert db.execute("PRAGMA foreign_key_check").fetchall() == [], "Security migration foreign-key check failed"
 
     db.close()
-    print("PASS: migrations 0003-0006 are additive, re-runnable, and satisfy SQLite constraints")
+    print("PASS: migrations 0003-0007 satisfy schema, restart, and concurrent security-transition checks")
 
 
 if __name__ == "__main__":
