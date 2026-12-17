@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AgentRuntime, ToolRegistry, PolicyEngine, PolicyDeniedError, StepLimitError } from "../src/index.js";
+import { AgentRuntime, ToolRegistry, PolicyEngine, PolicyDeniedError, StepLimitError, SkillCapabilityPolicy, createSkillToolAuthorizer } from "../src/index.js";
 
 function makeTools(counter = { value: 0 }) {
   const tools = new ToolRegistry();
@@ -307,4 +307,74 @@ test("workforce isolates specialist failures and rejects unknown workers", async
     () => workforce.delegate({ worker: "missing", taskId: "wf-5", task: {} }),
     /Worker not registered/
   );
+});
+
+
+test("Skill capability policy binds declared labels only to host-owned tool allowlists", () => {
+  const mapping = { "research.read": ["search.public", "fetch.public"] };
+  const policy = new SkillCapabilityPolicy({ capabilities: mapping });
+  mapping["research.read"].push("delete.data");
+  const skill = {
+    id: "ma.research", enabled: true, trusted: true,
+    digest: "a".repeat(64), capabilities: ["research.read"]
+  };
+  assert.equal(policy.authorize({ skill, toolName: "search.public" }), true);
+  assert.equal(policy.authorize({ skill, toolName: "delete.data" }), false);
+  assert.equal(policy.authorize({ skill: { ...skill, trusted: false }, toolName: "search.public" }), false);
+  assert.equal(policy.authorize({ skill: { ...skill, enabled: false }, toolName: "search.public" }), false);
+  assert.equal(policy.authorize({ skill: { ...skill, digest: "bad" }, toolName: "search.public" }), false);
+  assert.equal(policy.authorize({ skill: { ...skill, capabilities: ["admin.all"] }, toolName: "delete.data" }), false);
+  assert.deepEqual(policy.list(), [{ capability: "research.read", tools: ["search.public", "fetch.public"] }]);
+});
+
+test("Skill capability policy rejects malformed or ambiguous host maps", () => {
+  assert.throws(() => new SkillCapabilityPolicy({ capabilities: { "../admin": ["delete"] } }), /Invalid host capability/);
+  assert.throws(() => new SkillCapabilityPolicy({ capabilities: { "research.read": ["search", "search"] } }), /Invalid host capability/);
+  assert.throws(() => new SkillCapabilityPolicy({ capabilities: { "research.read": [] } }), /Invalid host capability/);
+});
+
+test("AgentRuntime blocks Skill-originated tool execution unless host capability authorizer grants it", async () => {
+  let calls = 0;
+  const tools = new ToolRegistry().register({
+    name: "search.public", execute: () => { calls += 1; return "ok"; }
+  });
+  const policy = new SkillCapabilityPolicy({
+    capabilities: { "research.read": ["search.public"] }
+  });
+  const skill = {
+    id: "ma.research", enabled: true, trusted: true,
+    digest: "b".repeat(64), capabilities: ["research.read"]
+  };
+  const authorizer = createSkillToolAuthorizer({
+    registry: { loadEnabled: async id => id === skill.id ? { ...skill, evaluation: "clean", content: "guidance" } : null },
+    policy
+  });
+  const runtime = new AgentRuntime({
+    tools, policy: new PolicyEngine({ mode: "open" }), authorizeTool: authorizer
+  });
+  const allowed = await runtime.run({
+    taskId: "skill-allowed", steps: [{ tool: "search.public", skillId: "ma.research" }]
+  });
+  assert.equal(allowed.status, "completed");
+  assert.equal(calls, 1);
+
+  await assert.rejects(
+    () => runtime.run({ taskId: "skill-denied", steps: [{ tool: "search.public", skillId: "ma.unknown" }] }),
+    PolicyDeniedError
+  );
+  assert.equal(calls, 1, "denied Skill calls must not execute");
+});
+
+test("ordinary host tasks remain compatible and do not require a Skill", async () => {
+  let calls = 0;
+  const tools = new ToolRegistry().register({ name: "host.safe", execute: () => ++calls });
+  const runtime = new AgentRuntime({
+    tools, policy: new PolicyEngine({ mode: "open" }),
+    authorizeTool: async () => false
+  });
+  const result = await runtime.run({
+    taskId: "host-only", steps: [{ tool: "host.safe" }]
+  });
+  assert.equal(result.status, "completed");
+  assert.equal(calls, 1);
 });
