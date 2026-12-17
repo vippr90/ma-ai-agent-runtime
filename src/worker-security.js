@@ -1,3 +1,5 @@
+import { AgentRuntime } from "./agent-runtime.js";
+
 const ID_RE = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
 const TOOL_RE = /^[a-z][a-z0-9._-]{0,79}$/;
 
@@ -160,4 +162,17 @@ export function createWorkerSkillAuthorizer({ registry, securityStore, workerPol
       return false;
     }
   };
+}
+
+
+/** Construct a role-bound AgentRuntime; callers cannot omit the role authorizer. */
+export function createWorkerAgentRuntime({
+  workerRole, tools, policy, registry, securityStore, workerPolicy, monitor, ...runtimeOptions
+} = {}) {
+  if (!ID_RE.test(String(workerRole ?? ""))) throw new TypeError("A valid Worker role is required");
+  if (!tools || !policy) throw new TypeError("ToolRegistry and PolicyEngine are required");
+  const authorizeTool = createWorkerSkillAuthorizer({ registry, securityStore, workerPolicy, monitor });
+  return new AgentRuntime({
+    ...runtimeOptions, tools, policy, workerRole, authorizeTool
+  });
 }
