@@ -49,3 +49,18 @@ The newer Workforce API is documented in `docs/agent-workforce.md`. Its feature 
 - The Agent Runtime is not an operating-system sandbox.
 - Sensitive tools must remain behind explicit policy and approval checks.
 - No cloud deployment, migration, secret update, feature-flag change or paid service is authorized by this repository.
+
+
+## Canonical Worker source
+
+There is one Worker implementation: `workers/ma-cloud-workspace/index.js`.
+The legacy `cloud/worker/src/index.js` path is a compatibility re-export, and the
+existing Wrangler configuration points to the canonical source. Dashboard assets
+remain in `cloud/worker/public`. This avoids maintaining two API and scheduler copies.
+
+The cloud Skill Registry library is being developed in the separate
+`vippr90/ma-ai-skill-registry` repository. It now has a portable static evaluator,
+an R2 storage adapter, and digest-addressed package storage. It is not yet bundled
+into this Worker because there is no reproducible shared package dependency. No R2
+binding is configured or provisioned; verify eligibility and billing before any
+future binding or deployment.
