@@ -88,7 +88,12 @@ export class AgentRuntime {
       const index = state.index;
       const step = state.steps[index];
       const tool = this.tools.get(step.tool);
-      const digest = await inputDigest(step.input ?? {});
+      // Hash inputs only when an approval decision needs an exact-input binding.
+      // Unknown policy implementations retain the conservative hashing behavior.
+      const needsDigest = typeof this.policy.requiresApproval === "function"
+        ? this.policy.requiresApproval(tool.name) || Boolean(approval)
+        : true;
+      const digest = needsDigest ? await inputDigest(step.input ?? {}) : undefined;
       let verifiedApproval;
       if (approval) {
         verifiedApproval = await this.verifyApproval(approval, {
