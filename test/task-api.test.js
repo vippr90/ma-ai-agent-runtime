@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeTaskRequest, isAuthorized } from "../workers/ma-cloud-workspace/index.js";
+import { normalizeTaskRequest, normalizeMemoryRequest, isAuthorized } from "../workers/ma-cloud-workspace/index.js";
 
 test("accepts health_check with an explicit executor type", () => {
   const result = normalizeTaskRequest({ type: "health_check", title: "Check D1" });
@@ -67,4 +67,21 @@ test("idempotency replay requires the exact same normalized request", async () =
     title: "Find agents", description: "Research",
     payload: { type: "github_search", query: "cloudflare agents" }
   }), false);
+});
+
+
+test("memory input rejects non-object, empty and oversized content", () => {
+  assert.equal(normalizeMemoryRequest(null).status, 400);
+  assert.equal(normalizeMemoryRequest([]).status, 400);
+  assert.match(normalizeMemoryRequest({ content: "   " }).error, /required/);
+  assert.match(normalizeMemoryRequest({ content: "x".repeat(10001) }).error, /10000/);
+});
+
+test("memory input validates category and applies safe defaults", () => {
+  assert.deepEqual(normalizeMemoryRequest({ content: "  durable note  " }).value, {
+    content: "durable note", category: "general"
+  });
+  assert.equal(normalizeMemoryRequest({ content: "note", category: 42 }).status, 400);
+  assert.equal(normalizeMemoryRequest({ content: "note", category: "x".repeat(81) }).status, 400);
+  assert.equal(normalizeMemoryRequest({ content: "note", category: "bad\\ncategory" }).status, 400);
 });
