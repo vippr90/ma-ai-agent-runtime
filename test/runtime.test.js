@@ -268,7 +268,7 @@ test("rejected async event observers do not block or fail task execution", async
 test("workforce delegates to a named specialist and returns its result", async () => {
   const { AgentWorkforce } = await import("../src/index.js");
   const workforce = new AgentWorkforce({ reviewer: async () => ({ approved: true }) });
-  workforce.register({
+  await workforce.register({
     name: "research",
     role: "Find and summarize public information",
     execute: async (task, context) => ({ query: task.query, worker: context.worker })
@@ -294,7 +294,7 @@ test("workforce enforces global and per-worker concurrency limits", async () => 
   assert.equal(busy.status, "busy");
   release();
   assert.equal((await first).status, "completed");
-  assert.equal(workforce.list()[0].active, 0);
+  assert.equal((await workforce.list())[0].active, 0);
 });
 
 test("workforce isolates specialist failures and rejects unknown workers", async () => {
