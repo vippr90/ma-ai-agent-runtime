@@ -6,7 +6,7 @@ export function createJsonReviewAdapter({ execute, criteria = "Check factual sup
   if (typeof execute !== "function") throw new TypeError("review execute adapter is required");
   if (store) store.ensureWorker({ worker: workerName, role: "Independent quality review", provider: "groq", model });
   return async function review({ task, result, taskId, worker, role }) {
-    store?.saveTask?.(workerName, taskId, { status: "reviewing", subjectWorker: worker, task: structuredClone(task) });
+    await store?.saveTask?.(workerName, taskId, { status: "reviewing", subjectWorker: worker, task: structuredClone(task) });
     let response;
     try {
       response = await execute({
@@ -19,23 +19,23 @@ export function createJsonReviewAdapter({ execute, criteria = "Check factual sup
       ].join("\n\n")
       }, { taskId, worker: workerName, role: "Independent quality review" });
     } catch (error) {
-      store?.saveTask?.(workerName, taskId, { status: "failed", error: { message: String(error?.message ?? error).slice(0, 500) } });
-      store?.appendMemory?.(workerName, { type: "review.failed", taskId, message: String(error?.message ?? error).slice(0, 500) });
+      await store?.saveTask?.(workerName, taskId, { status: "failed", error: { message: String(error?.message ?? error).slice(0, 500) } });
+      await store?.appendMemory?.(workerName, { type: "review.failed", taskId, message: String(error?.message ?? error).slice(0, 500) });
       throw error;
     }
     const raw = response?.content;
     if (typeof raw !== "string") {
       const verdict = { approved: false, notes: "Reviewer returned no text verdict" };
       store?.saveTask?.(workerName, taskId, { status: "rejected", review: verdict });
-      store?.appendMemory?.(workerName, { type: "review.completed", taskId, approved: false });
+      await store?.appendMemory?.(workerName, { type: "review.completed", taskId, approved: false });
       return verdict;
     }
     try {
       const parsed = JSON.parse(raw.trim());
       if (typeof parsed.approved !== "boolean") {
         const verdict = { approved: false, notes: "Reviewer JSON omitted boolean approved field" };
-        store?.saveTask?.(workerName, taskId, { status: "rejected", review: verdict });
-        store?.appendMemory?.(workerName, { type: "review.completed", taskId, approved: false, notes: verdict.notes });
+        await store?.saveTask?.(workerName, taskId, { status: "rejected", review: verdict });
+        await store?.appendMemory?.(workerName, { type: "review.completed", taskId, approved: false, notes: verdict.notes });
         return verdict;
       }
       const verdict = {
