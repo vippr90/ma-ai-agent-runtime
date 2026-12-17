@@ -64,3 +64,10 @@ The migration was tested against a disposable SQLite database using the live `ta
 - status and digest-length constraints.
 
 This is a schema proposal only. It has **not** been applied to production D1, and it does not by itself implement authenticated approval endpoints or executor-side verification. Those require separate code and API contract tests.
+
+
+## Skill security transition concurrency
+
+Migration `0007_skill_security_revision.sql` adds a monotonic `revision` to each Skill security-state row. Quarantine and revocation increment the revision in the same atomic upsert that writes the deny state. Reviewed restoration reads the current blocked state before integrity review, then performs a conditional update requiring the same revision and a blocked status. If any concurrent quarantine or revocation changed the row, the conditional update affects zero rows and restoration fails closed. This protects the critical restore-versus-revoke race across separate Worker isolates.
+
+The SQLite migration validator now applies migration 0007 once, re-runs the idempotent table-creation migrations separately, and exercises stale/current compare-and-swap restoration. This remains a local schema/concurrency simulation; no live D1 migration or multi-isolate production test has been run.
