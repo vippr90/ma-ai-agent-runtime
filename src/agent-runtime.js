@@ -41,6 +41,7 @@ export class AgentRuntime {
       state = await this.store.load(taskId);
       if (state?.executionState === "executing") {
         state.status = "interrupted";
+        state.executionState = "uncertain";
         this.#emit(state, {
           type: "task.interrupted",
           step: Number.isInteger(state.currentStep) ? state.currentStep + 1 : state.index + 1,
