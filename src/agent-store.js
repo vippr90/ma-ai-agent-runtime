@@ -13,6 +13,15 @@ export class InMemoryAgentStore {
   #memories = new Map();
   #tasks = new Map();
 
+  constructor({ maxTasksPerWorker = 500, maxMemoryEntries = 100, maxEntryBytes = 16 * 1024 } = {}) {
+    for (const [name, value] of Object.entries({ maxTasksPerWorker, maxMemoryEntries, maxEntryBytes })) {
+      if (!Number.isInteger(value) || value < 1) throw new TypeError(`${name} must be a positive integer`);
+    }
+    this.maxTasksPerWorker = maxTasksPerWorker;
+    this.maxMemoryEntries = maxMemoryEntries;
+    this.maxEntryBytes = maxEntryBytes;
+  }
+
   ensureWorker({ worker, role, provider = null, model = null }) {
     worker = requiredId(worker, "worker");
     role = requiredId(role, "role");
@@ -48,9 +57,12 @@ export class InMemoryAgentStore {
     if (!this.#memories.has(worker)) throw new TypeError(`Unknown worker: ${worker}`);
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new TypeError("memory entry must be an object");
     if (!Number.isInteger(limit) || limit < 1) throw new TypeError("memory limit must be positive");
+    const serialized = JSON.stringify(entry);
+    if (new TextEncoder().encode(serialized).byteLength > this.maxEntryBytes) throw new TypeError("memory entry exceeds configured size limit");
     const memory = this.#memories.get(worker);
     memory.push({ ...clone(entry), createdAt: new Date().toISOString() });
-    if (memory.length > limit) memory.splice(0, memory.length - limit);
+    const effectiveLimit = Math.min(limit, this.maxMemoryEntries);
+    if (memory.length > effectiveLimit) memory.splice(0, memory.length - effectiveLimit);
     return clone(memory.at(-1));
   }
 
@@ -67,6 +79,13 @@ export class InMemoryAgentStore {
     const tasks = this.#tasks.get(worker);
     if (!tasks) throw new TypeError(`Unknown worker: ${worker}`);
     const previous = tasks.get(taskId);
+    if (!previous && tasks.size >= this.maxTasksPerWorker) {
+      const removable = [...tasks.entries()].find(([, item]) => ["completed", "failed", "rejected", "cancelled"].includes(item.status));
+      if (!removable) throw new Error("Worker task profile capacity reached");
+      tasks.delete(removable[0]);
+    }
+    const serialized = JSON.stringify(record);
+    if (new TextEncoder().encode(serialized).byteLength > this.maxEntryBytes * 4) throw new TypeError("task profile exceeds configured size limit");
     tasks.set(taskId, {
       ...(previous ?? {}), ...clone(record), taskId, worker,
       updatedAt: new Date().toISOString()
