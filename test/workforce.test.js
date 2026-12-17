@@ -715,3 +715,68 @@ test("workforce intake validates selected Skill IDs and keeps an empty default",
     worker: "research", prompt: "x", skillIds: ["ma.a", "ma.b", "ma.c", "ma.d", "ma.e", "ma.f"]
   }).error, /at most five/);
 });
+
+
+test("D1 queue cancellation atomically marks queued/running work and its nonterminal profile", async () => {
+  let batchStatements;
+  const db = {
+    prepare(sql) {
+      return {
+        sql, values: [],
+        bind(...values) { this.values = values; return this; },
+        first: async () => ({
+          task_id: "cancel-1", worker_id: "research", task_json: '{"prompt":"test"}',
+          result_json: null, status: "cancelled", priority: 0, attempt_count: 1,
+          max_attempts: 3, lease_owner: null, lease_expires_at: null,
+          last_error_json: null, created_at: "2026-12-18T00:00:00.000Z",
+          updated_at: "2026-12-18T00:01:00.000Z"
+        })
+      };
+    },
+    async batch(statements) {
+      batchStatements = statements;
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    }
+  };
+  const { D1TaskQueue } = await import("../src/d1-task-queue.js");
+  const result = await new D1TaskQueue(db).cancel("cancel-1");
+  assert.equal(result.cancelled, true);
+  assert.equal(result.task.status, "cancelled");
+  assert.equal(batchStatements.length, 2);
+  assert.match(batchStatements[0].sql, /status='cancelled'/);
+  assert.match(batchStatements[0].sql, /status IN \('queued','running'\)/);
+  assert.match(batchStatements[0].sql, /NOT EXISTS/);
+  assert.match(batchStatements[1].sql, /worker_task_profiles SET status='cancelled'/);
+  assert.match(batchStatements[1].sql, /status NOT IN \('completed','needs_review','rejected'\)/);
+});
+
+test("durable runner reports cancelled when cancellation invalidates its lease", async () => {
+  let delegateSignal;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const queue = {
+    leaseNext: async () => ({
+      taskId: "cancel-running", worker: "research", task: {}, attempts: 1
+    }),
+    heartbeat: async () => { throw new Error("Task lease was cancelled"); },
+    get: async () => ({ taskId: "cancel-running", status: "cancelled" })
+  };
+  const workforce = {
+    delegate: async ({ signal }) => {
+      delegateSignal = signal;
+      await gate;
+      return { status: "failed", error: { message: "aborted" } };
+    }
+  };
+  const { D1WorkforceRunner } = await import("../src/d1-workforce-runner.js");
+  const runner = new D1WorkforceRunner({
+    queue, workforce, owner: "cancel-runner", leaseMs: 3000, heartbeatIntervalMs: 5
+  });
+  const running = runner.runOne();
+  while (!delegateSignal) await new Promise(resolve => setTimeout(resolve, 1));
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(delegateSignal.aborted, true);
+  release();
+  const result = await running;
+  assert.equal(result.status, "cancelled");
+});
