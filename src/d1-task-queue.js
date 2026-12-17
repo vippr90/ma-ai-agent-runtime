@@ -57,6 +57,7 @@ export class D1TaskQueue {
   }
 
   async heartbeat(taskId, owner, leaseMs = 60000) {
+    if (!Number.isInteger(leaseMs) || leaseMs < 1000) throw new TypeError("leaseMs must be at least 1000");
     const timestamp = isoNow();
     const expiry = new Date(Date.now() + leaseMs).toISOString();
     const result = await this.db.prepare(`UPDATE workforce_queue SET lease_expires_at=?, updated_at=?
@@ -128,7 +129,10 @@ export class D1TaskQueue {
       SET status=CASE WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
       lease_owner=NULL, lease_expires_at=NULL, updated_at=?
       WHERE status='running' AND lease_expires_at <= ?`).bind(timestamp, timestamp).run();
-    return result.meta?.changes ?? 0;
+    const recovered = result.meta?.changes ?? 0;
+    await this.db.prepare("UPDATE worker_task_profiles SET status = ?, updated_at = ? WHERE task_id IN (SELECT task_id FROM workforce_queue WHERE status = ? AND updated_at = ?)")
+      .bind("failed", timestamp, "failed", timestamp).run();
+    return recovered;
   }
 
   async get(taskId) {
