@@ -27,7 +27,8 @@ export function evaluateCapability(candidate, context = {}) {
   const availableServices = new Set(uniqueStrings(context.connectedServices));
   const availablePermissions = new Set(uniqueStrings(context.availablePermissions));
 
-  if (!license || ["NOASSERTION", "UNKNOWN", "UNLICENSED"].includes(license.toUpperCase())) {
+  if (!license || ["NOASSERTION", "UNKNOWN", "UNLICENSED"].includes(license.toUpperCase()) ||
+      candidate.license_verified !== true) {
     held.push("license_not_verified");
   }
   if (!["free", "free_tier", "paid", "unknown"].includes(costModel)) {
@@ -38,22 +39,38 @@ export function evaluateCapability(candidate, context = {}) {
     held.push("cost_not_verified");
   }
 
-  const monthlyCost = Number(candidate.monthly_cost_usd ?? 0);
-  if (!Number.isFinite(monthlyCost) || monthlyCost < 0) {
+  if (candidate.monthly_cost_usd === undefined || candidate.monthly_cost_usd === null) {
     held.push("monthly_cost_not_verified");
-  } else if (monthlyCost > maxMonthlyCost) {
-    blocked.push("cost_exceeds_zero_cost_policy");
+  } else {
+    const monthlyCost = Number(candidate.monthly_cost_usd);
+    if (!Number.isFinite(monthlyCost) || monthlyCost < 0) {
+      held.push("monthly_cost_not_verified");
+    } else if (monthlyCost > maxMonthlyCost) {
+      blocked.push("cost_exceeds_zero_cost_policy");
+    }
   }
 
   if (candidate.requires_payment_card === true) blocked.push("payment_card_required");
+  else if (candidate.requires_payment_card !== false) held.push("payment_card_requirement_not_verified");
+
   if (candidate.automatic_paid_overage === true) blocked.push("automatic_paid_overage");
+  else if (candidate.automatic_paid_overage !== false) held.push("overage_policy_not_verified");
+
   if (candidate.requires_pc === true || candidate.requires_local_pc === true) blocked.push("pc_dependency");
+  else if (candidate.requires_pc !== false && candidate.requires_local_pc !== false) held.push("pc_dependency_not_verified");
+
   if (candidate.requires_self_hosted_runner === true) blocked.push("self_hosted_runner_required");
   if (candidate.cloud_compatible === false) blocked.push("not_cloud_compatible");
-  if (cloudOnly && candidate.cloud_compatible !== true) held.push("cloud_compatibility_not_verified");
+  else if (cloudOnly && candidate.cloud_compatible !== true) held.push("cloud_compatibility_not_verified");
 
   if (costModel === "free_tier" && candidate.overages_disabled !== true) {
     held.push("free_tier_overage_guardrail_not_verified");
+  }
+
+  if (candidate.evidence_verified !== true ||
+      typeof candidate.source_url !== "string" ||
+      !candidate.source_url.startsWith("https://")) {
+    held.push("official_evidence_not_verified");
   }
 
   for (const service of uniqueStrings(candidate.required_services)) {
@@ -64,6 +81,8 @@ export function evaluateCapability(candidate, context = {}) {
   }
   if (candidate.requires_account === true && candidate.account_ready !== true) {
     held.push("account_not_connected");
+  } else if (candidate.requires_account !== true && candidate.requires_account !== false) {
+    held.push("account_requirement_not_verified");
   }
 
   const reasons = [...new Set([...blocked, ...held])];
