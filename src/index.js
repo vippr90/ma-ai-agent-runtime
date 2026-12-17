@@ -13,3 +13,4 @@ export { D1WorkforceRunner } from "./d1-workforce-runner.js";
 export { SkillCapabilityPolicy, createSkillToolAuthorizer } from "./skill-capability-policy.js";
 export { WorkerCapabilityPolicy, SkillIsolationMonitor, WORKER_ROLE_CAPABILITIES, createWorkerSkillAuthorizer, createWorkerAgentRuntime } from "./worker-security.js";
 export { D1SkillSecurityStore } from "./d1-skill-security-store.js";
+export { SkillLifecycleController } from "./skill-lifecycle-controller.js";
