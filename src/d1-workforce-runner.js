@@ -34,6 +34,10 @@ export class D1WorkforceRunner {
           return { status: "needs_review", taskId: item.taskId, reconciled: true, outcome: saved };
         }
       }
+      if (outcome.status === "busy") {
+        const deferred = await this.queue.defer(item.taskId, this.owner);
+        return { status: "deferred", taskId: item.taskId, queueStatus: deferred.status };
+      }
       if (outcome.status === "completed") {
         await this.queue.complete(item.taskId, this.owner, outcome);
         return { status: "completed", taskId: item.taskId, outcome };
