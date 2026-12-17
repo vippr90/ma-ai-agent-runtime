@@ -115,15 +115,9 @@ export class AgentRuntime {
       state.currentStep = index;
       this.#emit(state, { type: "tool.started", step: index + 1, tool: tool.name });
       await this.#persist(state);
+      let output;
       try {
-        const output = await tool.execute(step.input ?? {}, { taskId: state.taskId, step: index + 1 });
-        state.results.push({ step: index + 1, tool: tool.name, output });
-        state.index += 1;
-        state.executionState = "idle";
-        state.currentStep = null;
-        this.#emit(state, { type: "tool.completed", step: index + 1, tool: tool.name });
-        await this.#persist(state);
-        approval = undefined;
+        output = await tool.execute(step.input ?? {}, { taskId: state.taskId, step: index + 1 });
       } catch (error) {
         this.#pending.delete(state.taskId);
         state.status = "failed";
@@ -134,6 +128,15 @@ export class AgentRuntime {
         await this.#persist(state);
         return this.#result(state, "failed", { error: { name: error.name, message: error.message } });
       }
+      // Keep persistence outside the tool-error handler: a storage failure after
+      // a successful side effect must remain an uncertain in-flight state.
+      state.results.push({ step: index + 1, tool: tool.name, output });
+      state.index += 1;
+      state.executionState = "idle";
+      state.currentStep = null;
+      this.#emit(state, { type: "tool.completed", step: index + 1, tool: tool.name });
+      await this.#persist(state);
+      approval = undefined;
     }
 
     this.#pending.delete(state.taskId);
