@@ -18,12 +18,15 @@ const decode = (row) => row ? ({
 export class D1TaskQueue {
   constructor(db, { maxTaskBytes = 32 * 1024 } = {}) {
     if (!db || typeof db.prepare !== "function" || typeof db.batch !== "function") throw new TypeError("A Cloudflare D1 binding with batch transactions is required");
+    if (!Number.isInteger(maxTaskBytes) || maxTaskBytes < 256) throw new TypeError("maxTaskBytes must be at least 256");
     this.db = db;
     this.maxTaskBytes = maxTaskBytes;
   }
 
   async enqueue({ taskId, worker, task, maxAttempts = 3, priority = 0 } = {}) {
     taskId = required(taskId, "taskId"); worker = required(worker, "worker");
+    if (taskId.length > 128 || worker.length > 80) throw new TypeError("taskId or worker exceeds configured identifier length");
+    if (!task || typeof task !== "object" || Array.isArray(task)) throw new TypeError("Queued task must be an object");
     const taskJson = JSON.stringify(task);
     if (taskJson === undefined || new TextEncoder().encode(taskJson).byteLength > this.maxTaskBytes) {
       throw new TypeError("Queued task exceeds configured size limit or is not JSON serializable");
@@ -40,8 +43,9 @@ export class D1TaskQueue {
 
   async leaseNext({ owner, leaseMs = 60000 } = {}) {
     owner = required(owner, "lease owner");
+    if (owner.length > 128) throw new TypeError("lease owner exceeds configured identifier length");
+    if (!Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) throw new TypeError("leaseMs must be between 1000 and 3600000");
     await this.recoverExpired();
-    if (!Number.isInteger(leaseMs) || leaseMs < 1000) throw new TypeError("leaseMs must be at least 1000");
     const timestamp = isoNow();
     const expiry = new Date(Date.now() + leaseMs).toISOString();
     const row = await this.db.prepare(`UPDATE workforce_queue
@@ -57,7 +61,7 @@ export class D1TaskQueue {
   }
 
   async heartbeat(taskId, owner, leaseMs = 60000) {
-    if (!Number.isInteger(leaseMs) || leaseMs < 1000) throw new TypeError("leaseMs must be at least 1000");
+    if (!Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) throw new TypeError("leaseMs must be between 1000 and 3600000");
     const timestamp = isoNow();
     const expiry = new Date(Date.now() + leaseMs).toISOString();
     const result = await this.db.prepare(`UPDATE workforce_queue SET lease_expires_at=?, updated_at=?
@@ -137,6 +141,7 @@ export class D1TaskQueue {
   }
 
   async fail(taskId, owner, error) {
+    taskId = required(taskId, "taskId"); owner = required(owner, "lease owner");
     const item = await this.get(taskId);
     if (!item || item.status !== "running" || item.leaseOwner !== owner || Date.parse(item.leaseExpiresAt) <= Date.now()) {
       throw new TypeError("Task lease is missing, expired, or owned by another runner");
