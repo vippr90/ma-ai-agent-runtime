@@ -115,3 +115,15 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Never commit API keys, access tokens, personal data, or production secrets.
+
+
+## Skill lifecycle controller
+
+`SkillLifecycleController` is the single runtime orchestration boundary for Skill authorization and lifecycle transitions. It composes the Cloud Skill Registry, persistent security store, Worker capability policy and isolation monitor.
+
+- `authorize({ skillId, toolName, workerRole })` checks persistent revocation/quarantine first, then isolate-local quarantine, verified Registry loading and the exact Worker-role/tool mapping.
+- `enable(skillId, { trust: true, expectedDigest, acceptFindings? })` requires explicit human trust and a matching reviewed SHA-256 digest.
+- `quarantine(skillId, reason?)` and `revoke(skillId, reason?)` persist the deny state before attempting to disable the Registry descriptor. A Registry outage therefore cannot make a blocked Skill eligible for authorization.
+- `restoreAfterReview(skillId, { reviewed: true })` requires current integrity verification and a non-blocking static evaluation. It clears the security block but deliberately leaves the Skill disabled; a separate digest-bound enable decision is still required.
+
+The controller coordinates existing components rather than replacing their responsibilities: the Registry owns package/trust metadata, the security store owns durable deny state, the monitor owns violation thresholds and immediate isolate-local quarantine, and the Worker policy owns capability-to-tool authorization. Skill instructions are never executed by this controller.
