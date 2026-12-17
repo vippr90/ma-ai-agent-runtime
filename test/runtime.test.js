@@ -152,3 +152,22 @@ test("registry metadata is isolated from caller mutation", () => {
   assert.equal(tools.get("snapshot").inputSchema.properties.input.type, "string");
   assert.deepEqual(tools.get("snapshot").tags, ["safe"]);
 });
+
+test("approval resumes the original plan snapshot after caller mutation", async () => {
+  const counter = { value: 0 };
+  const runtime = new AgentRuntime({
+    tools: makeTools(counter),
+    policy: new PolicyEngine({ mode: "confirm" }),
+    verifyApproval
+  });
+  const steps = [{ tool: "add", input: { a: 2, b: 3 } }];
+  const pending = await runtime.run({ taskId: "t-plan-snapshot", steps });
+  steps[0].tool = "danger";
+  steps[0].input.a = 1000;
+
+  const completed = await runtime.resume("t-plan-snapshot", approvalFor(pending));
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.results[0].tool, "add");
+  assert.equal(completed.results[0].output, 5);
+  assert.equal(counter.value, 1);
+});
