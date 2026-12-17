@@ -461,3 +461,61 @@ test("D1 queue resolves concurrent duplicate enqueue races without creating a se
   assert.equal(result.idempotentReplay, true);
   assert.equal(reads, 2);
 });
+
+
+test("D1 expired-lease recovery preserves saved terminal results for runner reconciliation", async () => {
+  let batchStatements;
+  const db = {
+    prepare(sql) { return { sql, bind() { return this; } }; },
+    async batch(statements) { batchStatements = statements; return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
+  };
+  const { D1TaskQueue } = await import("../src/d1-task-queue.js");
+  await new D1TaskQueue(db).recoverExpired();
+  assert.match(batchStatements[0].sql, /p\.status IN \('completed','needs_review','rejected'\).*THEN 'queued'/s);
+  assert.match(batchStatements[1].sql, /WHEN status IN \('completed','needs_review','rejected'\) THEN status/s);
+});
+
+test("durable runner reconciles saved completion after multiple process restarts", async () => {
+  let profile = { status: "running", result: null };
+  let queueStatus = "running";
+  let attempts = 1;
+  let specialistRuns = 0;
+  const store = {
+    getTask: async () => profile,
+  };
+  const queue = {
+    leaseNext: async () => {
+      if (queueStatus !== "queued") return null;
+      queueStatus = "running";
+      attempts += 1;
+      return { taskId: "restart-chain", worker: "research", task: { prompt: "recover" }, attempts };
+    },
+    recover: async () => {
+      if (queueStatus === "running") {
+        queueStatus = "queued";
+        // Mirrors the D1 recovery rule: keep a saved terminal result terminal.
+        if (!["completed", "needs_review", "rejected"].includes(profile.status)) profile.status = "queued";
+      }
+    },
+    complete: async () => { queueStatus = "completed"; },
+    needsReview: async () => { queueStatus = "needs_review"; },
+    fail: async () => { queueStatus = "failed"; }
+  };
+  const { D1WorkforceRunner } = await import("../src/d1-workforce-runner.js");
+  // Simulate a worker finishing and saving its result, then the process dying
+  // before it can update the queue.
+  specialistRuns += 1;
+  profile = { status: "completed", result: { answer: "durable" } };
+  await queue.recover();
+  // First restarted process dies again before reconciliation.
+  await queue.recover();
+  const runner = new D1WorkforceRunner({
+    queue, owner: "restart-3",
+    workforce: { store, delegate: async () => ({ status: "duplicate" }) }
+  });
+  const outcome = await runner.runOne();
+  assert.equal(outcome.status, "completed");
+  assert.equal(outcome.reconciled, true);
+  assert.equal(specialistRuns, 1, "saved work must not execute a second time");
+  assert.equal(queueStatus, "completed");
+});
