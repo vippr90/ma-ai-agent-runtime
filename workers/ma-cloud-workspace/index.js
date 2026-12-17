@@ -119,7 +119,7 @@ export function normalizeMemoryRequest(body) {
   if (typeof rawCategory !== "string") return { error: "Memory category must be a string", status: 400 };
   const category = rawCategory.trim() || "general";
   if (category.length > 80) return { error: "Memory category exceeds 80 characters", status: 400 };
-  if (/[\\u0000-\\u001f\\u007f]/.test(category)) return { error: "Memory category contains invalid control characters", status: 400 };
+  if (/[\u0000-\u001f\u007f]/.test(category)) return { error: "Memory category contains invalid control characters", status: 400 };
   return { value: { content, category } };
 }
 async function handleApi(request, env) {
