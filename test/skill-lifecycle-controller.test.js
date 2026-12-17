@@ -220,3 +220,24 @@ test("restore requires a versioned blocked state before beginning review", async
     /not in a valid blocked state/
   );
 });
+
+
+test("last-moment execution check reads durable deny state without reloading the Skill", async () => {
+  let loads = 0;
+  let blocked = false;
+  const { controller } = fixture({
+    registry: { loadEnabled: async () => { loads += 1; throw new Error("must not reload"); } },
+    securityStore: { isBlocked: async () => blocked }
+  });
+  assert.equal(await controller.assertExecutionAllowed({ skillId: "ma.demo" }), true);
+  blocked = true;
+  assert.equal(await controller.assertExecutionAllowed({ skillId: "ma.demo" }), false);
+  assert.equal(loads, 0);
+});
+
+test("last-moment execution check fails closed when durable security state is unavailable", async () => {
+  const { controller } = fixture({
+    securityStore: { isBlocked: async () => { throw new Error("D1 unavailable"); } }
+  });
+  assert.equal(await controller.assertExecutionAllowed({ skillId: "ma.demo" }), false);
+});
