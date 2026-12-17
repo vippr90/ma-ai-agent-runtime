@@ -49,7 +49,7 @@ def main() -> None:
     ).fetchall()
     original_columns = [row[1] for row in db.execute("PRAGMA table_info(tasks)")]
 
-    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql"):
+    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql", "0005_agent_workforce.sql"):
         db.executescript((MIGRATIONS / migration).read_text(encoding="utf-8"))
 
     # Both migrations are deliberately safe to re-run.
@@ -94,8 +94,40 @@ def main() -> None:
         ("existing-queued-task",),
     ).fetchone()[0] == "awaiting_approval"
 
+    db.execute(
+        """INSERT INTO worker_profiles
+           (worker_id, role, provider, model, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        ("research", "Research", "groq", "openai/gpt-oss-120b",
+         "2026-12-17T00:00:00Z", "2026-12-17T00:00:00Z"),
+    )
+    db.execute(
+        """INSERT INTO worker_memory
+           (memory_id, worker_id, memory_type, content_json, created_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        ("memory-1", "research", "task.completed", '{"taskId":"task-1"}',
+         "2026-12-17T00:00:00Z"),
+    )
+    db.execute(
+        """INSERT INTO worker_task_profiles
+           (task_id, worker_id, status, task_json, result_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        ("task-1", "research", "completed", '{"query":"test"}', '{"answer":42}',
+         "2026-12-17T00:00:00Z", "2026-12-17T00:00:00Z"),
+    )
+    db.execute(
+        """INSERT INTO workforce_queue
+           (task_id, worker_id, task_json, status, lease_owner, lease_expires_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("queued-1", "research", '{"query":"test"}', "running", "runner-1",
+         "2026-12-17T00:01:00Z", "2026-12-17T00:00:00Z", "2026-12-17T00:00:00Z"),
+    )
+    assert db.execute("PRAGMA foreign_key_check").fetchall() == [], "Workforce foreign-key check failed"
+    assert db.execute("SELECT COUNT(*) FROM worker_memory WHERE worker_id = 'research'").fetchone()[0] == 1
+    assert db.execute("SELECT status FROM workforce_queue WHERE task_id = 'queued-1'").fetchone()[0] == "running"
+
     db.close()
-    print("PASS: migrations 0003/0004 are additive, re-runnable, and satisfy SQLite constraints")
+    print("PASS: migrations 0003/0004/0005 are additive, re-runnable, and satisfy SQLite constraints")
 
 
 if __name__ == "__main__":
