@@ -635,3 +635,66 @@ test("Skill revoked during policy evaluation is blocked immediately before tool 
   assert.equal(authorizations, 2, "the runtime must perform the initial and final authorization checks");
   assert.equal(toolCalls, 0, "a revoked Skill must not reach tool.execute");
 });
+
+
+test("running task cancellation propagates AbortSignal to the active tool", async () => {
+  let enteredResolve;
+  let aborted = false;
+  const entered = new Promise(resolve => { enteredResolve = resolve; });
+  const tools = new ToolRegistry().register({
+    name: "slow.abortable",
+    execute: async (_input, { signal }) => {
+      enteredResolve();
+      await new Promise((resolve, reject) => {
+        if (signal.aborted) return reject(signal.reason);
+        signal.addEventListener("abort", () => {
+          aborted = true;
+          reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+        }, { once: true });
+      });
+      return "unreachable";
+    }
+  });
+  const runtime = new AgentRuntime({ tools, policy: new PolicyEngine({ mode: "open" }) });
+  const running = runtime.run({ taskId: "t-running-cancel", steps: [{ tool: "slow.abortable" }] });
+  await entered;
+  assert.equal(runtime.cancel("t-running-cancel"), true);
+  const result = await running;
+  assert.equal(aborted, true);
+  assert.equal(result.status, "cancelled");
+  assert.ok(result.audit.some(event => event.type === "task.cancelled"));
+});
+
+test("external AbortSignal cancels a running task and prevents later steps", async () => {
+  let enteredResolve;
+  let firstToolAborted = false;
+  let secondToolCalls = 0;
+  const entered = new Promise(resolve => { enteredResolve = resolve; });
+  const tools = new ToolRegistry()
+    .register({
+      name: "slow.external",
+      execute: async (_input, { signal }) => {
+        enteredResolve();
+        await new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            firstToolAborted = true;
+            reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+          }, { once: true });
+        });
+      }
+    })
+    .register({ name: "later.step", execute: () => { secondToolCalls += 1; } });
+  const runtime = new AgentRuntime({ tools, policy: new PolicyEngine({ mode: "open" }) });
+  const aborter = new AbortController();
+  const running = runtime.run({
+    taskId: "t-external-cancel",
+    signal: aborter.signal,
+    steps: [{ tool: "slow.external" }, { tool: "later.step" }]
+  });
+  await entered;
+  aborter.abort();
+  const result = await running;
+  assert.equal(firstToolAborted, true);
+  assert.equal(secondToolCalls, 0);
+  assert.equal(result.status, "cancelled");
+});
