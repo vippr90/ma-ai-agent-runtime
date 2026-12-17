@@ -8,7 +8,7 @@ import { InMemoryTaskQueue } from "../src/task-queue.js";
 test("worker memory and task profiles are isolated by worker identity", async () => {
   const store = new InMemoryAgentStore();
   const workforce = new AgentWorkforce({ store, reviewer: async () => ({ approved: true }) });
-  workforce.register({ name: "research", role: "Research", execute: async (_task, context) => context.memory });
+  await workforce.register({ name: "research", role: "Research", execute: async (_task, context) => context.memory });
   workforce.register({ name: "clerk", role: "Clerical", execute: async (_task, context) => context.memory });
   await workforce.delegate({ worker: "research", taskId: "r-1", task: {} });
   const research = store.listMemory("research");
