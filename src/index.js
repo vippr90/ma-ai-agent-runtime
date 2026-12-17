@@ -11,3 +11,5 @@ export { D1AgentStore } from "./d1-agent-store.js";
 export { D1TaskQueue } from "./d1-task-queue.js";
 export { D1WorkforceRunner } from "./d1-workforce-runner.js";
 export { SkillCapabilityPolicy, createSkillToolAuthorizer } from "./skill-capability-policy.js";
+export { WorkerCapabilityPolicy, SkillIsolationMonitor, WORKER_ROLE_CAPABILITIES } from "./worker-security.js";
+export { D1SkillSecurityStore } from "./d1-skill-security-store.js";
