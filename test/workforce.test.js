@@ -242,3 +242,23 @@ test("durable runner reconciles saved completed work after queue-finalization in
   assert.equal(result.status, "completed");
   assert.equal(calls.length, 1);
 });
+
+
+test("durable runner defers busy workers without consuming a retry", async () => {
+  let deferred = 0;
+  const queue = {
+    leaseNext: async () => ({ taskId: "durable-busy", worker: "research", task: {}, attempts: 1 }),
+    defer: async () => { deferred += 1; return { status: "queued" }; },
+    complete: async () => {},
+    needsReview: async () => {},
+    fail: async () => { throw new Error("busy must not consume retry"); }
+  };
+  const { D1WorkforceRunner } = await import("../src/d1-workforce-runner.js");
+  const runner = new D1WorkforceRunner({
+    queue, owner: "runner",
+    workforce: { delegate: async () => ({ status: "busy" }) }
+  });
+  const result = await runner.runOne();
+  assert.equal(result.status, "deferred");
+  assert.equal(deferred, 1);
+});
