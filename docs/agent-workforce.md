@@ -1,48 +1,81 @@
-# MA Agent Workforce (foundation)
+# MA Agent Workforce
 
-The workforce is a small, provider-neutral delegation layer for specialist workers.
+## What is implemented
 
-## Current capability
+- Named specialists with separate roles and per-worker model/provider metadata.
+- Separate worker profiles, task history, and bounded memory. One worker receives only its own memory and task record.
+- Parallel delegation with global and per-worker concurrency limits.
+- Mandatory independent result review: only an explicit `{ approved: true }` verdict produces `completed`. A rejection produces `rejected`; a missing or unavailable verdict produces `needs_review`.
+- A zero-dependency Groq Chat Completions adapter. Each specialist can use a separately configured model.
+- A bounded in-memory task queue with leases, retry counts, ownership checks, and expired-lease recovery.
 
-- Register named specialists with a clear role and an execution function.
-- Delegate a bounded task to one specialist.
-- Enforce a global concurrency limit and a per-specialist limit.
-- Return structured `completed`, `busy`, or `failed` results.
-- Isolate a specialist exception so it does not crash the coordinator.
-- Pass an AbortSignal through to a specialist adapter when supplied.
+## Configure specialist models
 
-## Important boundary
-
-This is the workforce coordinator, not a collection of autonomous AI models yet. A registered specialist becomes AI-powered only when its `execute` function is connected to an eligible model adapter. No provider, API key, model, cloud resource, or paid service is selected or activated by this package.
-
-The current implementation is in-process and memory-only. It does not survive process restarts, does not schedule background work while the host is offline, and does not provide process isolation. Do not register unrestricted shell, filesystem, account, payment, or other sensitive tools. Keep approval and policy checks at the execution boundary.
-
-## Minimal example
+The Groq adapter uses native `fetch`; no additional runtime package is installed. Create one adapter per specialist so model selection is explicit:
 
 ```js
-import { AgentWorkforce } from "./src/index.js";
+import {
+  AgentWorkforce, InMemoryAgentStore,
+  createGroqChatAdapter, InMemoryTaskQueue
+} from "./src/index.js";
 
-const workforce = new AgentWorkforce({ maxConcurrent: 3 });
-workforce.register({
-  name: "summarizer",
-  role: "Summarize supplied text",
-  execute: async (task, context) => {
-    // Connect an approved model adapter here.
-    return { received: task.text, taskId: context.taskId };
+const store = new InMemoryAgentStore();
+const apiKey = process.env.GROQ_API_KEY; // store only as a secret, never in source control
+
+const workforce = new AgentWorkforce({
+  maxConcurrent: 3,
+  store,
+  reviewer: async ({ task, result, worker }) => {
+    // Connect a separately configured checker model here.
+    // Return approved:true only when the evidence and output pass.
+    return await checkerAdapter({ prompt: JSON.stringify({ task, result, worker }) });
   }
 });
 
-const result = await workforce.delegate({
-  worker: "summarizer",
-  taskId: "job-001",
-  task: { text: "..." }
+workforce.register({
+  name: "research",
+  role: "Research and source synthesis",
+  provider: "groq",
+  model: "openai/gpt-oss-120b",
+  execute: createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-120b" })
 });
+workforce.register({
+  name: "data",
+  role: "Data extraction and analysis",
+  provider: "groq",
+  model: "qwen/qwen3.8-27b",
+  execute: createGroqChatAdapter({ apiKey, model: "qwen/qwen3.8-27b" })
+});
+
+// Delegate multiple tasks at once:
+const results = await workforce.delegateMany([
+  { worker: "research", taskId: "research-001", task: { prompt: "..." } },
+  { worker: "data", taskId: "data-001", task: { prompt: "..." } }
+]);
+
+// Volatile queue for in-process work only:
+const queue = new InMemoryTaskQueue();
+queue.enqueue({ taskId: "job-001", worker: "research", task: { prompt: "..." } });
 ```
 
-## Next gates
+The model IDs above are examples from the provider's published model catalog, not a guarantee that a given account currently has access. Verify the account's available models and rate limits before use. Do not send confidential or personal data to a provider unless the data terms and user authorization permit it.
 
-1. Add input/output size limits and per-worker timeout handling.
-2. Connect only model adapters that pass MA's free-eligibility and security checks.
-3. Route sensitive actions through the existing PolicyEngine and explicit approval.
-4. Add persistent queue/recovery only after storage eligibility, schema, and restart tests are verified.
-5. Benchmark coordination overhead before increasing worker count.
+## Provider eligibility and current activation state
+
+Groq documents an OpenAI-compatible chat endpoint and API-key authentication. Its free-plan limits are account/model-specific; the provider's live Limits page is authoritative. Groq says inference inputs/outputs are not retained by default, with limited exceptions for reliability/abuse monitoring. A free account/API key has not been supplied to this repository, so the adapter is ready but no live model call has been activated. Do not upgrade to a paid tier or attach a payment method.
+
+## Memory and queue durability boundary
+
+`InMemoryAgentStore` and `InMemoryTaskQueue` are volatile. They are useful for tests and same-process orchestration only; they do not survive restart and cannot continue work while the host is offline.
+
+A durable D1 adapter and offline runner are intentionally NOT enabled. The existing D1 schema/table discrepancy and unverified billing/eligibility remain blocking gates. Migration files are design artifacts only until the existing database is reconciled, backed up, tested on a disposable database, and restart/lease/recovery/rollback tests pass. Never claim offline processing before that is completed.
+
+## Safety and limits
+
+- API keys are supplied at runtime and never written to worker memory or task records.
+- The Groq adapter limits prompts to 20,000 characters, applies a request timeout, and forwards cancellation signals.
+- Each worker's memory is scoped by worker identity. A durable implementation must enforce the same isolation at the database query and authorization layers.
+- The reviewer is separate from the specialist execution function. It must fail closed.
+- The in-memory queue has capacity limits, lease ownership, bounded attempts, and recovery of expired leases. It is not a durable message broker.
+- Do not expose shell, filesystem, account, payment, or other sensitive tools directly to model output. Sensitive actions must still pass the AgentRuntime PolicyEngine and explicit approval.
+- No cloud deployment, paid API, or billing change is performed by these modules.
