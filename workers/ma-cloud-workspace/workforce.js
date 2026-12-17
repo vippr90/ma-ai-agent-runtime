@@ -6,7 +6,7 @@ import { R2SkillStorage } from "ma-ai-skill-registry/r2-storage";
 import { createGroqChatAdapter } from "../../src/groq-adapter.js";
 import { createJsonReviewAdapter } from "../../src/review-adapter.js";
 import { D1SkillSecurityStore } from "../../src/d1-skill-security-store.js";
-import { WorkerCapabilityPolicy, SkillIsolationMonitor, createWorkerSkillAuthorizer } from "../../src/worker-security.js";
+import { WorkerCapabilityPolicy, SkillIsolationMonitor, createWorkerSkillAuthorizer, createWorkerAgentRuntime } from "../../src/worker-security.js";
 
 const ROLES = [
   {
@@ -80,9 +80,17 @@ export async function createCloudWorkforce(env) {
     },
     onEvent: event => securityStore.recordEvent(event)
   });
-  const authorizeSkillTool = skillRegistry
-    ? createWorkerSkillAuthorizer({ registry: skillRegistry, securityStore, workerPolicy, monitor: skillSecurity })
-    : async () => false;
+  const runtimeRegistry = skillRegistry ?? { loadEnabled: async () => { throw new Error("Skill Registry is disabled"); } };
+  const authorizeSkillTool = createWorkerSkillAuthorizer({
+    registry: runtimeRegistry, securityStore, workerPolicy, monitor: skillSecurity
+  });
+  const createAgentRuntime = ({ workerRole, ...runtimeOptions } = {}) => {
+    if (!ROLES.some(role => role.name === workerRole)) throw new TypeError("Unknown Worker role");
+    return createWorkerAgentRuntime({
+      ...runtimeOptions, workerRole, registry: runtimeRegistry,
+      securityStore, workerPolicy, monitor: skillSecurity
+    });
+  };
   const defaultModel = "openai/gpt-oss-20b";
   const checkerModel = env.MA_CHECKER_MODEL || defaultModel;
   const checkerExecute = createGroqChatAdapter({
@@ -120,7 +128,7 @@ export async function createCloudWorkforce(env) {
       }
     });
   }
-  return { store, queue, workforce, securityStore, workerPolicy, skillSecurity, authorizeSkillTool };
+  return { store, queue, workforce, securityStore, workerPolicy, skillSecurity, authorizeSkillTool, createAgentRuntime };
 }
 
 export function normalizeWorkforceTask(body, idempotencyHeader = "") {
