@@ -7,6 +7,7 @@ import { InMemoryAgentStore } from "./agent-store.js";
 export class AgentWorkforce {
   #workers = new Map();
   #active = new Map();
+  #runningTaskIds = new Set();
 
   constructor({ maxConcurrent = 3, store = new InMemoryAgentStore(), reviewer = null, requireReview = true } = {}) {
     if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) {
@@ -49,6 +50,10 @@ export class AgentWorkforce {
     if (!specialist) throw new TypeError(`Worker not registered: ${worker}`);
     if (typeof taskId !== "string" || !taskId.trim()) throw new TypeError("taskId is required");
     if (signal?.aborted) throw new DOMException("Task aborted", "AbortError");
+    const taskKey = `${worker}: ${taskId}`;
+    if (this.#runningTaskIds.has(taskKey)) {
+      return { status: "busy", taskId, worker, reason: "this task is already running for the worker" };
+    }
     const totalActive = [...this.#active.values()].reduce((sum, count) => sum + count, 0);
     if (totalActive >= this.maxConcurrent) {
       return { status: "busy", taskId, worker, reason: "workforce concurrency limit reached" };
@@ -57,7 +62,8 @@ export class AgentWorkforce {
       return { status: "busy", taskId, worker, reason: "worker concurrency limit reached" };
     }
 
-    // Reserve capacity before any asynchronous storage read to prevent oversubscription races.
+    // Reserve both worker capacity and task identity before any asynchronous storage read.
+    this.#runningTaskIds.add(taskKey);
     this.#active.set(worker, this.#active.get(worker) + 1);
     try {
       // Each specialist sees only its own memory and task history.
@@ -103,6 +109,7 @@ export class AgentWorkforce {
       return { status: "failed", taskId, worker, error: failure };
     } finally {
       this.#active.set(worker, this.#active.get(worker) - 1);
+      this.#runningTaskIds.delete(taskKey);
     }
   }
 
