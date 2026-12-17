@@ -103,13 +103,16 @@ export class SkillIsolationMonitor {
       reason: String(reason ?? "unspecified").slice(0, 300),
       severity, timestamp: new Date(this.clock()).toISOString()
     });
-    try { await this.onEvent(event); } catch {}
+    let eventPersistenceFailed = false;
+    try { await this.onEvent(event); } catch { eventPersistenceFailed = true; }
     if (this.#quarantined.has(skillId)) return { quarantined: true, alreadyQuarantined: true };
     const now = this.clock();
     const recent = (this.#events.get(skillId) ?? []).filter(time => now - time <= this.windowMs);
     recent.push(now);
     this.#events.set(skillId, recent);
-    const critical = severity === "critical";
+    // Missing security audit persistence is itself a security incident:
+    // quarantine locally and attempt durable quarantine rather than continue.
+    const critical = severity === "critical" || eventPersistenceFailed;
     let violationCount = recent.length;
     if (this.countRecent) {
       try { violationCount = await this.countRecent(skillId, new Date(now - this.windowMs).toISOString()); }
