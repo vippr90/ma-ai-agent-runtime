@@ -11,6 +11,11 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 });
 const now = () => new Date().toISOString();
 const uuid = () => crypto.randomUUID();
+async function idempotentTaskId(key, secret) {
+  const bytes = new TextEncoder().encode(`${secret}:${key}`);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return "idem-" + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 function safeEqual(left, right) {
   const a = new TextEncoder().encode(String(left));
@@ -147,13 +152,23 @@ async function handleApi(request, env) {
     if (!env.GROQ_API_KEY) return json({ error: "Model provider secret is not configured" }, 503);
     const parsed = await readJsonLimited(request);
     if (parsed.error) return json({ error: parsed.error }, parsed.status);
-    const normalized = normalizeWorkforceTask(parsed.body);
+    const normalized = normalizeWorkforceTask(parsed.body, request.headers.get("idempotency-key") || "");
     if (normalized.error) return json({ error: normalized.error }, 400);
     const { queue } = await createCloudWorkforce(env);
-    const taskId = uuid();
-    const item = await queue.enqueue({ taskId, worker: normalized.value.worker, task: normalized.value.task });
-    await recordEvent(env, "workforce.task.queued", JSON.stringify({ taskId, worker: normalized.value.worker }));
-    return json({ task: item }, 202);
+    const taskId = normalized.value.idempotencyKey
+      ? await idempotentTaskId(normalized.value.idempotencyKey, env.MA_ADMIN_TOKEN)
+      : uuid();
+    let item;
+    try {
+      item = await queue.enqueue({ taskId, worker: normalized.value.worker, task: normalized.value.task });
+    } catch (error) {
+      if (error?.code === "IDEMPOTENCY_CONFLICT") return json({ error: error.message }, 409);
+      throw error;
+    }
+    if (!item.idempotentReplay) {
+      await recordEvent(env, "workforce.task.queued", JSON.stringify({ taskId, worker: normalized.value.worker }));
+    }
+    return json({ task: item }, item.idempotentReplay ? 200 : 202);
   }
 
   if (path === "/api/tasks" && request.method === "GET") {
