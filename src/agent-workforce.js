@@ -49,6 +49,7 @@ export class AgentWorkforce {
     const specialist = this.#workers.get(worker);
     if (!specialist) throw new TypeError(`Worker not registered: ${worker}`);
     if (typeof taskId !== "string" || !taskId.trim()) throw new TypeError("taskId is required");
+    taskId = taskId.trim();
     if (signal?.aborted) throw new DOMException("Task aborted", "AbortError");
     const taskKey = JSON.stringify([worker, taskId]);
     if (this.#runningTaskIds.has(taskKey)) {
