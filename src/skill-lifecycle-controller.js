@@ -35,6 +35,10 @@ export class SkillLifecycleController {
       if (await this.securityStore.isBlocked(skillId)) return false;
       await this.monitor.assertActive(skillId);
       const loaded = await this.registry.loadEnabled(skillId, { maxEntryBytes: 8192 });
+      // Recheck durable deny state after package loading to close the common
+      // revoke/quarantine race while the Registry is resolving the Skill.
+      if (await this.securityStore.isBlocked(skillId)) return false;
+      await this.monitor.assertActive(skillId);
       const authorized = this.workerPolicy.authorize({
         worker: workerRole,
         skill: {
@@ -53,10 +57,12 @@ export class SkillLifecycleController {
     } catch (error) {
       const message = String(error?.message ?? error);
       const critical = /integrity|digest|manifest does not match|tamper|static evaluation/i.test(message);
-      await this.monitor.recordViolation({
-        skillId, worker: workerRole, severity: critical ? "critical" : "policy",
-        reason: message
-      });
+      try {
+        await this.monitor.recordViolation({
+          skillId, worker: workerRole, severity: critical ? "critical" : "policy",
+          reason: message
+        });
+      } catch { /* authorization remains denied even if monitoring is unavailable */ }
       return false;
     }
   }
