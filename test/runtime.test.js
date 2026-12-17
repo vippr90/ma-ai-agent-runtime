@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AgentRuntime, ToolRegistry, PolicyEngine, PolicyDeniedError, StepLimitError, SkillCapabilityPolicy, createSkillToolAuthorizer } from "../src/index.js";
+import { AgentRuntime, ToolRegistry, PolicyEngine, PolicyDeniedError, StepLimitError, SkillCapabilityPolicy, createSkillToolAuthorizer, WorkerCapabilityPolicy, SkillIsolationMonitor, createWorkerSkillAuthorizer } from "../src/index.js";
 
 function makeTools(counter = { value: 0 }) {
   const tools = new ToolRegistry();
@@ -377,4 +377,94 @@ test("ordinary host tasks remain compatible and do not require a Skill", async (
   });
   assert.equal(result.status, "completed");
   assert.equal(calls, 1);
+});
+
+
+test("Worker capability policy isolates permissions by role and exact tool mapping", () => {
+  const policy = new WorkerCapabilityPolicy({
+    roleCapabilities: {
+      research: ["research.read", "sources.verify"],
+      data: ["data.read"],
+      clerk: ["text.format"]
+    },
+    capabilityTools: {
+      "research.read": ["search.public"],
+      "data.read": ["dataset.read"],
+      "text.format": ["document.format"]
+    }
+  });
+  const skill = { id: "ma.research", enabled: true, trusted: true, digest: "a".repeat(64), capabilities: ["research.read"] };
+  assert.equal(policy.authorize({ worker: "research", skill, toolName: "search.public" }), true);
+  assert.equal(policy.authorize({ worker: "data", skill, toolName: "search.public" }), false);
+  assert.equal(policy.authorize({ worker: "research", skill, toolName: "dataset.read" }), false);
+  assert.deepEqual(policy.permissionsFor("clerk"), ["text.format"]);
+  assert.deepEqual(policy.permissionsFor("unknown"), []);
+});
+
+test("Worker capability policy denies tools when host has not explicitly mapped a capability", () => {
+  const policy = new WorkerCapabilityPolicy();
+  const skill = { id: "ma.research", enabled: true, trusted: true, digest: "b".repeat(64), capabilities: ["research.read"] };
+  assert.equal(policy.authorize({ worker: "research", skill, toolName: "search.public" }), false);
+});
+
+test("Skill isolation monitor quarantines after threshold and immediately on critical integrity signals", async () => {
+  const quarantined = [];
+  const events = [];
+  let clock = 10000;
+  const monitor = new SkillIsolationMonitor({
+    threshold: 3, windowMs: 60000, clock: () => clock,
+    quarantine: async id => quarantined.push(id),
+    onEvent: async event => events.push(event)
+  });
+  assert.equal((await monitor.recordViolation({ skillId: "ma.one", worker: "research", reason: "denied" })).quarantined, false);
+  clock += 1000;
+  assert.equal((await monitor.recordViolation({ skillId: "ma.one", worker: "research", reason: "denied" })).quarantined, false);
+  clock += 1000;
+  assert.equal((await monitor.recordViolation({ skillId: "ma.one", worker: "research", reason: "denied" })).quarantined, true);
+  assert.equal(monitor.isQuarantined("ma.one"), true);
+  assert.deepEqual(quarantined, ["ma.one"]);
+  assert.equal(events.length, 3);
+  const immediate = await monitor.recordViolation({ skillId: "ma.tampered", worker: "data", severity: "critical", reason: "digest integrity mismatch" });
+  assert.equal(immediate.quarantined, true);
+  assert.deepEqual(quarantined, ["ma.one", "ma.tampered"]);
+});
+
+test("registry-backed Worker authorizer blocks persisted quarantine and quarantines integrity failures", async () => {
+  const blocked = new Set(["ma.revoked"]);
+  const quarantined = [];
+  const monitor = new SkillIsolationMonitor({
+    quarantine: async id => { quarantined.push(id); blocked.add(id); }
+  });
+  const securityStore = { isBlocked: async id => blocked.has(id) };
+  const workerPolicy = new WorkerCapabilityPolicy({
+    roleCapabilities: { research: ["research.read"] },
+    capabilityTools: { "research.read": ["search.public"] }
+  });
+  const registry = {
+    loadEnabled: async id => {
+      if (id === "ma.tampered") throw new Error("Skill integrity verification failed");
+      return { id, digest: "c".repeat(64), enabled: true, trusted: true, capabilities: ["research.read"] };
+    }
+  };
+  const authorize = createWorkerSkillAuthorizer({ registry, securityStore, workerPolicy, monitor });
+  assert.equal(await authorize({ skillId: "ma.good", toolName: "search.public", workerRole: "research" }), true);
+  assert.equal(await authorize({ skillId: "ma.good", toolName: "search.public", workerRole: "data" }), false);
+  assert.equal(await authorize({ skillId: "ma.revoked", toolName: "search.public", workerRole: "research" }), false);
+  assert.equal(await authorize({ skillId: "ma.tampered", toolName: "search.public", workerRole: "research" }), false);
+  assert.deepEqual(quarantined, ["ma.tampered"]);
+});
+
+test("AgentRuntime passes its fixed Worker role to the Skill authorizer", async () => {
+  let received;
+  const tools = new ToolRegistry().register({ name: "search.public", execute: () => "ok" });
+  const runtime = new AgentRuntime({
+    tools, policy: new PolicyEngine({ mode: "open" }), workerRole: "research",
+    authorizeTool: async context => { received = context.workerRole; return true; }
+  });
+  const result = await runtime.run({
+    taskId: "role-scoped-runtime",
+    steps: [{ tool: "search.public", skillId: "ma.research" }]
+  });
+  assert.equal(result.status, "completed");
+  assert.equal(received, "research");
 });
