@@ -94,11 +94,11 @@ test("the same task cannot execute concurrently under one task ID", async () => 
     () => runtime.run({ taskId: "t-concurrent", steps: [{ tool: "slow" }] }),
     /already active/
   );
-  assert.equal(runtime.cancel("t-concurrent"), false);
+  assert.equal(runtime.cancel("t-concurrent"), true);
   release();
-  const completed = await first;
-  assert.equal(completed.status, "completed");
-  assert.equal(completed.results.length, 1);
+  const cancelled = await first;
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.results.length, 1, "an uncooperative in-flight tool may finish, but no later step may start");
 });
 
 test("an approval cannot be resumed or cancelled concurrently", async () => {
