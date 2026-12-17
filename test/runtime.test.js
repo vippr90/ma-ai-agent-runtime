@@ -267,7 +267,7 @@ test("rejected async event observers do not block or fail task execution", async
 
 test("workforce delegates to a named specialist and returns its result", async () => {
   const { AgentWorkforce } = await import("../src/index.js");
-  const workforce = new AgentWorkforce();
+  const workforce = new AgentWorkforce({ reviewer: async () => ({ approved: true }) });
   workforce.register({
     name: "research",
     role: "Find and summarize public information",
@@ -286,7 +286,7 @@ test("workforce enforces global and per-worker concurrency limits", async () => 
   const { AgentWorkforce } = await import("../src/index.js");
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  const workforce = new AgentWorkforce({ maxConcurrent: 1 });
+  const workforce = new AgentWorkforce({ maxConcurrent: 1, reviewer: async () => ({ approved: true }) });
   workforce.register({ name: "clerk", role: "Routine tasks", execute: async () => { await gate; return "done"; } });
   const first = workforce.delegate({ worker: "clerk", taskId: "wf-2", task: {} });
   const busy = await workforce.delegate({ worker: "clerk", taskId: "wf-3", task: {} });
@@ -298,7 +298,7 @@ test("workforce enforces global and per-worker concurrency limits", async () => 
 
 test("workforce isolates specialist failures and rejects unknown workers", async () => {
   const { AgentWorkforce } = await import("../src/index.js");
-  const workforce = new AgentWorkforce();
+  const workforce = new AgentWorkforce({ reviewer: async () => ({ approved: true }) });
   workforce.register({ name: "checker", role: "Validation", execute: () => { throw new Error("failed"); } });
   const result = await workforce.delegate({ worker: "checker", taskId: "wf-4", task: {} });
   assert.equal(result.status, "failed");
