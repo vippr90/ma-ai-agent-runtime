@@ -123,3 +123,10 @@ The D1 lease recovery path distinguishes an interrupted task from a task whose r
 - Queue and worker-profile recovery updates run in one D1 batch.
 
 The CI SQLite fixture now exercises these transitions, including repeated restarts and the result-saved/queue-not-finalized crash window. This is deterministic local SQL validation, not a live Cloudflare D1 outage test; remote D1 restart, networking, and backup/restore checks remain staging gates.
+
+
+## Renewable lease protection
+
+A durable runner renews its D1 lease while specialist execution and independent review are running. If renewal fails, it aborts the in-flight model request, stops processing, and does not attempt to finalize or fail the queue with stale ownership. An aborted worker leaves its task profile recoverable; the next valid lease owner can resume it. Renewal stops before final queue handoff, after a final successful renewal has been awaited.
+
+The Groq adapter receives the abort signal for both specialist and checker calls. This prevents a runner that has lost its lease from continuing normal model work. As with any distributed system, remote side effects outside this runtime must still be idempotent; the lease protects MA queue ownership, not arbitrary third-party actions.
