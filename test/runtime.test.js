@@ -605,3 +605,31 @@ test("D1 Skill security store fails closed for unknown or corrupt persisted stat
   const store = new D1SkillSecurityStore(db);
   assert.equal(await store.isBlocked("ma.corrupt.state"), true);
 });
+
+
+test("Skill revoked after initial authorization is blocked immediately before tool execution", async () => {
+  let authorizations = 0;
+  let toolCalls = 0;
+  const tools = new ToolRegistry().register({
+    name: "search.public", execute: () => { toolCalls += 1; return "must not run"; }
+  });
+  const runtime = new AgentRuntime({
+    tools,
+    policy: new PolicyEngine({ mode: "open" }),
+    workerRole: "research",
+    authorizeTool: async context => {
+      authorizations += 1;
+      return context.phase !== "pre-execution";
+    }
+  });
+  await assert.rejects(
+    () => runtime.run({
+      taskId: "skill-revoked-at-execution-boundary",
+      steps: [{ tool: "search.public", skillId: "ma.research" }]
+    }),
+    error => error instanceof PolicyDeniedError &&
+      /security state no longer permits execution/.test(error.message)
+  );
+  assert.equal(authorizations, 2, "the runtime must perform the initial and final authorization checks");
+  assert.equal(toolCalls, 0, "a revoked Skill must not reach tool.execute");
+});
