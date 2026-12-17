@@ -435,3 +435,29 @@ test("workforce API validates idempotency keys before deriving durable task IDs"
   assert.equal(valid.value.idempotencyKey, "request-123");
   assert.match(normalizeWorkforceTask({ worker: "research", prompt: "Find evidence" }, "bad key").error, /idempotency_key/);
 });
+
+
+test("D1 queue resolves concurrent duplicate enqueue races without creating a second task", async () => {
+  const row = {
+    task_id: "race-task", worker_id: "research", task_json: '{"prompt":"same"}',
+    result_json: null, status: "queued", priority: 0, attempt_count: 0, max_attempts: 3,
+    lease_owner: null, lease_expires_at: null, last_error_json: null,
+    created_at: "2026-12-17T00:00:00.000Z", updated_at: "2026-12-17T00:00:00.000Z"
+  };
+  let reads = 0;
+  const db = {
+    prepare(sql) {
+      return {
+        sql, bind() { return this; },
+        first: async () => (++reads === 1 ? null : row),
+        run: async () => { throw new Error("UNIQUE constraint failed: workforce_queue.task_id"); }
+      };
+    },
+    async batch() { return []; }
+  };
+  const { D1TaskQueue } = await import("../src/d1-task-queue.js");
+  const queue = new D1TaskQueue(db);
+  const result = await queue.enqueue({ taskId: "race-task", worker: "research", task: { prompt: "same" } });
+  assert.equal(result.idempotentReplay, true);
+  assert.equal(reads, 2);
+});
