@@ -32,12 +32,12 @@ export class SkillLifecycleController {
     if (!ID_RE.test(String(skillId ?? "")) || !ID_RE.test(String(workerRole ?? "")) ||
         typeof toolName !== "string") return false;
     try {
-      if (await this.securityStore.isBlocked(skillId)) return false;
+      if (await this.securityStore.isBlocked(skillId) !== false) return false;
       await this.monitor.assertActive(skillId);
       const loaded = await this.registry.loadEnabled(skillId, { maxEntryBytes: 8192 });
       // Recheck durable deny state after package loading to close the common
       // revoke/quarantine race while the Registry is resolving the Skill.
-      if (await this.securityStore.isBlocked(skillId)) return false;
+      if (await this.securityStore.isBlocked(skillId) !== false) return false;
       await this.monitor.assertActive(skillId);
       const authorized = this.workerPolicy.authorize({
         worker: workerRole,
@@ -46,7 +46,7 @@ export class SkillLifecycleController {
           trusted: loaded.trusted, capabilities: loaded.capabilities
         },
         toolName
-      });
+      }) === true;
       if (!authorized) {
         await this.monitor.recordViolation({
           skillId, worker: workerRole, severity: "policy",
@@ -72,8 +72,8 @@ export class SkillLifecycleController {
     if (typeof this.registry.verify !== "function" || typeof this.registry.enable !== "function") throw new TypeError("Registry does not support trusted enablement");
     if (trust !== true) throw new Error("Explicit human trust confirmation is required");
     if (!DIGEST_RE.test(expectedDigest ?? "")) throw new TypeError("Reviewed SHA-256 expectedDigest is required");
-    if (await this.securityStore.isBlocked(skillId)) {
-      throw new Error("Skill is quarantined or revoked; explicit security review is required first");
+    if (await this.securityStore.isBlocked(skillId) !== false) {
+      throw new Error("Skill is blocked or security state is unavailable; explicit security review is required first");
     }
     const integrity = await this.registry.verify(skillId);
     if (!integrity.valid || integrity.actual !== expectedDigest) {
