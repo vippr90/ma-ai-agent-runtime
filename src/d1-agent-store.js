@@ -1,0 +1,112 @@
+/**
+ * Durable workforce records for Cloudflare D1.
+ * Pass an already-bound D1 database; this module never discovers or deploys resources.
+ */
+const id = (value, label) => {
+  if (typeof value !== "string" || !value.trim()) throw new TypeError(`${label} is required`);
+  return value.trim();
+};
+const json = (value, label, maxBytes) => {
+  const encoded = JSON.stringify(value);
+  if (encoded === undefined || new TextEncoder().encode(encoded).byteLength > maxBytes) {
+    throw new TypeError(`${label} exceeds configured size limit or is not JSON serializable`);
+  }
+  return encoded;
+};
+const parse = (value, fallback = null) => value == null ? fallback : JSON.parse(value);
+const now = () => new Date().toISOString();
+
+export class D1AgentStore {
+  constructor(db, { maxEntryBytes = 16 * 1024, maxMemoryEntries = 100 } = {}) {
+    if (!db || typeof db.prepare !== "function") throw new TypeError("A Cloudflare D1 binding is required");
+    this.db = db;
+    this.maxEntryBytes = maxEntryBytes;
+    this.maxMemoryEntries = maxMemoryEntries;
+  }
+
+  async ensureWorker({ worker, role, provider = null, model = null }) {
+    worker = id(worker, "worker"); role = id(role, "role");
+    const existing = await this.db.prepare("SELECT role FROM worker_profiles WHERE worker_id = ?").bind(worker).first();
+    if (existing && existing.role !== role) throw new TypeError(`Worker profile role mismatch: ${worker}`);
+    const timestamp = now();
+    await this.db.prepare(`INSERT OR IGNORE INTO worker_profiles
+      (worker_id, role, provider, model, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)`).bind(worker, role, provider, model, timestamp, timestamp).run();
+    return this.getWorkerProfile(worker);
+  }
+
+  async getWorkerProfile(worker) {
+    const row = await this.db.prepare("SELECT * FROM worker_profiles WHERE worker_id = ?").bind(id(worker, "worker")).first();
+    return row ? { worker: row.worker_id, role: row.role, provider: row.provider, model: row.model,
+      taskCount: row.task_count, createdAt: row.created_at, updatedAt: row.updated_at,
+      profile: parse(row.profile_json, {}) } : null;
+  }
+
+  async updateWorkerProfile(worker, patch = {}) {
+    worker = id(worker, "worker");
+    const current = await this.getWorkerProfile(worker);
+    if (!current) throw new TypeError(`Unknown worker: ${worker}`);
+    const profile = { ...current.profile, ...patch };
+    await this.db.prepare("UPDATE worker_profiles SET profile_json = ?, updated_at = ? WHERE worker_id = ?")
+      .bind(json(profile, "worker profile", this.maxEntryBytes), now(), worker).run();
+    return this.getWorkerProfile(worker);
+  }
+
+  async appendMemory(worker, entry, { limit = this.maxMemoryEntries } = {}) {
+    worker = id(worker, "worker");
+    const timestamp = now();
+    const memoryId = crypto.randomUUID();
+    await this.db.prepare(`INSERT INTO worker_memory (memory_id, worker_id, memory_type, content_json, created_at)
+      VALUES (?, ?, ?, ?, ?)`).bind(memoryId, worker, id(entry?.type ?? "note", "memory type"),
+      json(entry, "memory entry", this.maxEntryBytes), timestamp).run();
+    const keep = Math.min(limit, this.maxMemoryEntries);
+    await this.db.prepare(`DELETE FROM worker_memory WHERE worker_id = ? AND memory_id NOT IN
+      (SELECT memory_id FROM worker_memory WHERE worker_id = ? ORDER BY created_at DESC, memory_id DESC LIMIT ?)`)
+      .bind(worker, worker, keep).run();
+    return { ...structuredClone(entry), createdAt: timestamp };
+  }
+
+  async listMemory(worker, { limit = 50 } = {}) {
+    const result = await this.db.prepare(`SELECT content_json, created_at FROM worker_memory
+      WHERE worker_id = ? ORDER BY created_at DESC, memory_id DESC LIMIT ?`).bind(id(worker, "worker"), limit).all();
+    return (result.results ?? []).reverse().map((row) => ({ ...parse(row.content_json), createdAt: row.created_at }));
+  }
+
+  async saveTask(worker, taskId, record) {
+    worker = id(worker, "worker"); taskId = id(taskId, "taskId");
+    const previous = await this.getTask(worker, taskId);
+    const timestamp = now();
+    const taskJson = json(record.task ?? previous?.task ?? {}, "task", this.maxEntryBytes * 4);
+    const resultJson = record.result === undefined ? previous?.result ?? null : json(record.result, "result", this.maxEntryBytes * 4);
+    const reviewJson = record.review === undefined ? previous?.review ?? null : json(record.review, "review", this.maxEntryBytes);
+    const status = record.status ?? previous?.status ?? "queued";
+    const createdAt = previous?.createdAt ?? timestamp;
+    await this.db.prepare(`INSERT INTO worker_task_profiles
+      (task_id, worker_id, status, task_json, result_json, review_json, attempt_count, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(worker_id, task_id) DO UPDATE SET status=excluded.status, task_json=excluded.task_json,
+      result_json=excluded.result_json, review_json=excluded.review_json,
+      attempt_count=excluded.attempt_count, updated_at=excluded.updated_at`)
+      .bind(taskId, worker, status, taskJson, resultJson, reviewJson, record.attemptCount ?? previous?.attemptCount ?? 0, createdAt, timestamp).run();
+    await this.db.prepare(`UPDATE worker_profiles SET task_count =
+      (SELECT COUNT(*) FROM worker_task_profiles WHERE worker_id = ?), updated_at = ? WHERE worker_id = ?`)
+      .bind(worker, timestamp, worker).run();
+    return this.getTask(worker, taskId);
+  }
+
+  async getTask(worker, taskId) {
+    const row = await this.db.prepare("SELECT * FROM worker_task_profiles WHERE worker_id = ? AND task_id = ?")
+      .bind(id(worker, "worker"), id(taskId, "taskId")).first();
+    return row ? { taskId: row.task_id, worker: row.worker_id, status: row.status, task: parse(row.task_json, {}),
+      result: parse(row.result_json), review: parse(row.review_json), attemptCount: row.attempt_count,
+      createdAt: row.created_at, updatedAt: row.updated_at } : null;
+  }
+
+  async listTasks(worker, { limit = 50 } = {}) {
+    const result = await this.db.prepare(`SELECT * FROM worker_task_profiles WHERE worker_id = ?
+      ORDER BY updated_at DESC LIMIT ?`).bind(id(worker, "worker"), limit).all();
+    return (result.results ?? []).map((row) => ({ taskId: row.task_id, worker: row.worker_id, status: row.status,
+      task: parse(row.task_json, {}), result: parse(row.result_json), review: parse(row.review_json),
+      attemptCount: row.attempt_count, createdAt: row.created_at, updatedAt: row.updated_at }));
+  }
+}
