@@ -5,6 +5,8 @@ import { CloudSkillRegistry } from "ma-ai-skill-registry/cloud";
 import { R2SkillStorage } from "ma-ai-skill-registry/r2-storage";
 import { createGroqChatAdapter } from "../../src/groq-adapter.js";
 import { createJsonReviewAdapter } from "../../src/review-adapter.js";
+import { D1SkillSecurityStore } from "../../src/d1-skill-security-store.js";
+import { WorkerCapabilityPolicy, SkillIsolationMonitor, createWorkerSkillAuthorizer } from "../../src/worker-security.js";
 
 const ROLES = [
   {
@@ -27,13 +29,35 @@ const ROLES = [
   }
 ];
 
-async function buildSkillContext(registry, ids) {
+async function buildSkillContext(registry, ids, worker, securityStore, workerPolicy, monitor) {
   if (!Array.isArray(ids) || ids.length === 0) return "";
   if (!registry) throw new Error("Skill Registry storage is unavailable; refusing to run a task with Skills");
-  const loaded = await Promise.all(ids.map(id => registry.loadEnabled(id, { maxEntryBytes: 8192 })));
+  const loaded = [];
+  for (const id of ids) {
+    if (await securityStore.isBlocked(id)) throw new Error("Skill is revoked or quarantined: " + id);
+    let skill;
+    try {
+      skill = await registry.loadEnabled(id, { maxEntryBytes: 8192 });
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      const critical = /integrity|digest|manifest does not match|tamper|static evaluation/i.test(message);
+      await monitor.recordViolation({ skillId: id, worker, severity: critical ? "critical" : "policy", reason: message });
+      throw error;
+    }
+    const roleCapabilities = new Set(workerPolicy.permissionsFor(worker));
+    const forbidden = skill.capabilities.filter(capability => !roleCapabilities.has(capability));
+    if (forbidden.length) {
+      await monitor.recordViolation({
+        skillId: id, worker, severity: "policy",
+        reason: "Skill declares capabilities outside this Worker role: " + forbidden.join(", ")
+      });
+      throw new Error("Skill requests capabilities not granted to Worker role " + worker);
+    }
+    loaded.push(skill);
+  }
   const context = loaded.map(skill =>
-    `--- SKILL ${skill.id} v${skill.version} (SHA-256 ${skill.digest}; evaluation: ${skill.evaluation}) ---\n${skill.content}`
-  ).join("\n\n");
+    `--- SKILL ${skill.id} v${skill.version} (SHA-256 ${skill.digest}; evaluation: ${skill.evaluation}) ---\\n${skill.content}`
+  ).join("\\n\\n");
   if (context.length > 16000) throw new Error("Combined Skill context exceeds the runtime limit");
   return context;
 }
@@ -45,6 +69,20 @@ export async function createCloudWorkforce(env) {
   const skillRegistry = env.MA_SKILL_REGISTRY_ENABLED === "true" && env.SKILLS
     ? new CloudSkillRegistry(new R2SkillStorage(env.SKILLS))
     : null;
+  const securityStore = new D1SkillSecurityStore(env.DB);
+  const workerPolicy = new WorkerCapabilityPolicy();
+  const skillSecurity = new SkillIsolationMonitor({
+    threshold: 3,
+    windowMs: 10 * 60 * 1000,
+    quarantine: async (skillId, event) => {
+      await securityStore.quarantine(skillId, event.reason);
+      if (skillRegistry) await skillRegistry.disable(skillId);
+    },
+    onEvent: event => securityStore.recordEvent(event)
+  });
+  const authorizeSkillTool = skillRegistry
+    ? createWorkerSkillAuthorizer({ registry: skillRegistry, securityStore, workerPolicy, monitor: skillSecurity })
+    : async () => false;
   const defaultModel = "openai/gpt-oss-20b";
   const checkerModel = env.MA_CHECKER_MODEL || defaultModel;
   const checkerExecute = createGroqChatAdapter({
@@ -72,12 +110,17 @@ export async function createCloudWorkforce(env) {
       model,
       maxConcurrent: 1,
       execute: async (task, context) => {
-        const skillContext = await buildSkillContext(skillRegistry, task?.skillIds);
-        return execute({ ...task, skillContext }, context);
+        const skillContext = await buildSkillContext(
+          skillRegistry, task?.skillIds, role.name, securityStore, workerPolicy, skillSecurity
+        );
+        return execute({ ...task, skillContext }, {
+          ...context, workerRole: role.name,
+          workerCapabilities: workerPolicy.permissionsFor(role.name)
+        });
       }
     });
   }
-  return { store, queue, workforce };
+  return { store, queue, workforce, securityStore, workerPolicy, skillSecurity, authorizeSkillTool };
 }
 
 export function normalizeWorkforceTask(body, idempotencyHeader = "") {
