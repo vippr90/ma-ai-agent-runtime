@@ -141,7 +141,9 @@ export class SkillIsolationMonitor {
 
 export function createWorkerSkillAuthorizer({ registry, securityStore, workerPolicy, monitor } = {}) {
   const lifecycle = new SkillLifecycleController({ registry, securityStore, workerPolicy, monitor });
-  return input => lifecycle.authorize(input);
+  return input => input?.phase === "pre-execution"
+    ? lifecycle.assertExecutionAllowed(input)
+    : lifecycle.authorize(input);
 }
 
 
