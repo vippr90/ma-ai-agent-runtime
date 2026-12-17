@@ -60,6 +60,7 @@ export function evaluateCapability(candidate, context = {}) {
   else if (candidate.requires_pc !== false && candidate.requires_local_pc !== false) held.push("pc_dependency_not_verified");
 
   if (candidate.requires_self_hosted_runner === true) blocked.push("self_hosted_runner_required");
+  else if (candidate.requires_self_hosted_runner !== false) held.push("runner_requirement_not_verified");
   if (candidate.cloud_compatible === false) blocked.push("not_cloud_compatible");
   else if (cloudOnly && candidate.cloud_compatible !== true) held.push("cloud_compatibility_not_verified");
 
