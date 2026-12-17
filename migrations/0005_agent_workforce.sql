@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS workforce_queue (
   task_id TEXT PRIMARY KEY,
   worker_id TEXT NOT NULL REFERENCES worker_profiles(worker_id) ON DELETE CASCADE,
   task_json TEXT NOT NULL,
+  result_json TEXT,
   status TEXT NOT NULL DEFAULT 'queued'
     CHECK(status IN ('queued', 'running', 'reviewing', 'needs_review', 'completed', 'failed', 'cancelled')),
   priority INTEGER NOT NULL DEFAULT 0,
