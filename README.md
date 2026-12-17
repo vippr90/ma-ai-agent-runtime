@@ -31,7 +31,7 @@ MA-AI Agent Runtime is that boundary. It does not call an LLM itself. Connect an
 ## Quick start
 
 ```js
-import { AgentRuntime, ToolRegistry, PolicyEngine } from "./src/index.js";
+import { AgentRuntime, ToolRegistry, PolicyEngine, JsonFileTaskStore } from "./src/index.js";
 
 const tools = new ToolRegistry();
 tools.register({
@@ -43,7 +43,8 @@ tools.register({
 const runtime = new AgentRuntime({
   tools,
   policy: new PolicyEngine({ mode: "open" }),
-  maxSteps: 5
+  maxSteps: 5,
+  store: new JsonFileTaskStore("./var/tasks")
 });
 
 const result = await runtime.run({
@@ -107,7 +108,9 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 - [x] Built-in Node.js test suite
 - [ ] JSON Schema validation
 - [ ] Per-tool timeout and cancellation signals
-- [ ] Persistent audit and pending-task adapters
+- [x] Atomic JSON task-state persistence adapter
+- [x] Restart recovery for pending approvals
+- [x] Conservative crash handling for uncertain in-flight tool calls
 - [ ] Provider adapters (OpenAI-compatible and local models)
 - [ ] MA-PhoneBridge integration
 - [ ] Signed policy bundles
