@@ -150,3 +150,26 @@ test("restore refuses a changed digest even after human review", async () => {
     /integrity verification failed/
   );
 });
+
+
+test("authorization denies non-boolean security-store responses and non-boolean policy grants", async () => {
+  const { controller: unknownState } = fixture({
+    securityStore: { isBlocked: async () => undefined }
+  });
+  assert.equal(await unknownState.authorize({ skillId: "ma.demo", workerRole: "research", toolName: "search" }), false);
+
+  const { controller: malformedGrant } = fixture({
+    workerPolicy: { authorize: () => "allow" }
+  });
+  assert.equal(await malformedGrant.authorize({ skillId: "ma.demo", workerRole: "research", toolName: "search" }), false);
+});
+
+test("enable refuses an unavailable or malformed security-state response", async () => {
+  const { controller } = fixture({
+    securityStore: { isBlocked: async () => undefined }
+  });
+  await assert.rejects(
+    controller.enable("ma.demo", { trust: true, expectedDigest: digest }),
+    /security state is unavailable/
+  );
+});
