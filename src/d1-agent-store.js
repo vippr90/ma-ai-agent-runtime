@@ -79,15 +79,21 @@ export class D1AgentStore {
     const taskJson = json(record.task ?? previous?.task ?? {}, "task", this.maxEntryBytes * 4);
     const resultJson = record.result === undefined ? previous?.result ?? null : json(record.result, "result", this.maxEntryBytes * 4);
     const reviewJson = record.review === undefined ? previous?.review ?? null : json(record.review, "review", this.maxEntryBytes);
+    const errorJson = record.error === undefined ? null : json(record.error, "task error", this.maxEntryBytes);
+    const startedAt = record.startedAt ?? previous?.startedAt ?? null;
+    const completedAt = record.completedAt ?? previous?.completedAt ?? null;
     const status = record.status ?? previous?.status ?? "queued";
     const createdAt = previous?.createdAt ?? timestamp;
     await this.db.prepare(`INSERT INTO worker_task_profiles
-      (task_id, worker_id, status, task_json, result_json, review_json, attempt_count, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (task_id, worker_id, status, task_json, result_json, review_json, error_json, started_at, completed_at, attempt_count, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(worker_id, task_id) DO UPDATE SET status=excluded.status, task_json=excluded.task_json,
-      result_json=excluded.result_json, review_json=excluded.review_json,
+      result_json=COALESCE(excluded.result_json, worker_task_profiles.result_json),
+      review_json=COALESCE(excluded.review_json, worker_task_profiles.review_json),
+      error_json=excluded.error_json, started_at=COALESCE(excluded.started_at, worker_task_profiles.started_at),
+      completed_at=COALESCE(excluded.completed_at, worker_task_profiles.completed_at),
       attempt_count=excluded.attempt_count, updated_at=excluded.updated_at`)
-      .bind(taskId, worker, status, taskJson, resultJson, reviewJson, record.attemptCount ?? previous?.attemptCount ?? 0, createdAt, timestamp).run();
+      .bind(taskId, worker, status, taskJson, resultJson, reviewJson, errorJson, startedAt, completedAt, record.attemptCount ?? previous?.attemptCount ?? 0, createdAt, timestamp).run();
     await this.db.prepare(`UPDATE worker_profiles SET task_count =
       (SELECT COUNT(*) FROM worker_task_profiles WHERE worker_id = ?), updated_at = ? WHERE worker_id = ?`)
       .bind(worker, timestamp, worker).run();
@@ -98,7 +104,7 @@ export class D1AgentStore {
     const row = await this.db.prepare("SELECT * FROM worker_task_profiles WHERE worker_id = ? AND task_id = ?")
       .bind(id(worker, "worker"), id(taskId, "taskId")).first();
     return row ? { taskId: row.task_id, worker: row.worker_id, status: row.status, task: parse(row.task_json, {}),
-      result: parse(row.result_json), review: parse(row.review_json), attemptCount: row.attempt_count,
+      result: parse(row.result_json), review: parse(row.review_json), error: parse(row.error_json), startedAt: row.started_at, completedAt: row.completed_at, attemptCount: row.attempt_count,
       createdAt: row.created_at, updatedAt: row.updated_at } : null;
   }
 
@@ -106,7 +112,7 @@ export class D1AgentStore {
     const result = await this.db.prepare(`SELECT * FROM worker_task_profiles WHERE worker_id = ?
       ORDER BY updated_at DESC LIMIT ?`).bind(id(worker, "worker"), limit).all();
     return (result.results ?? []).map((row) => ({ taskId: row.task_id, worker: row.worker_id, status: row.status,
-      task: parse(row.task_json, {}), result: parse(row.result_json), review: parse(row.review_json),
+      task: parse(row.task_json, {}), result: parse(row.result_json), review: parse(row.review_json), error: parse(row.error_json), startedAt: row.started_at, completedAt: row.completed_at,
       attemptCount: row.attempt_count, createdAt: row.created_at, updatedAt: row.updated_at }));
   }
 }
