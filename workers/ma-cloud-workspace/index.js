@@ -11,8 +11,8 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 });
 const now = () => new Date().toISOString();
 const uuid = () => crypto.randomUUID();
-async function idempotentTaskId(key, secret) {
-  const bytes = new TextEncoder().encode(`${secret}:${key}`);
+async function idempotentTaskId(key) {
+  const bytes = new TextEncoder().encode(key);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return "idem-" + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -156,7 +156,7 @@ async function handleApi(request, env) {
     if (normalized.error) return json({ error: normalized.error }, 400);
     const { queue } = await createCloudWorkforce(env);
     const taskId = normalized.value.idempotencyKey
-      ? await idempotentTaskId(normalized.value.idempotencyKey, env.MA_ADMIN_TOKEN)
+      ? await idempotentTaskId(normalized.value.idempotencyKey)
       : uuid();
     let item;
     try {
