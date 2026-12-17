@@ -307,3 +307,69 @@ test("same worker cannot execute the same task ID concurrently", async () => {
   assert.equal(executions, 1);
   assert.equal(store.getTask("research", "same-running").task.q, 1);
 });
+
+
+test("D1 queue finalization updates queue and worker profile in one D1 batch", async () => {
+  const calls = [];
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      const statement = { sql, values: [], bind(...values) { this.values = values; return this; }, first: async () => ({
+        task_id: "atomic-1", worker_id: "research", task_json: "{}", result_json: '{"answer":1}',
+        status: "completed", priority: 0, attempt_count: 1, max_attempts: 3,
+        lease_owner: null, lease_expires_at: null, last_error_json: null,
+        created_at: "2026-12-17T00:00:00.000Z", updated_at: "2026-12-17T00:00:01.000Z"
+      }) };
+      statements.push(statement);
+      return statement;
+    },
+    async batch(batchStatements) {
+      calls.push(batchStatements);
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    }
+  };
+  const { D1TaskQueue } = await import("../src/d1-task-queue.js");
+  const queue = new D1TaskQueue(db);
+  const result = await queue.complete("atomic-1", "runner-1", { answer: 1 });
+  assert.equal(result.status, "completed");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].length, 2);
+  assert.match(calls[0][0].sql, /UPDATE workforce_queue SET status='completed'/);
+  assert.match(calls[0][1].sql, /UPDATE worker_task_profiles SET result_json=.*EXISTS/);
+});
+
+test("D1 queue lease recovery synchronizes retry and terminal profile states atomically", async () => {
+  let batchStatements;
+  const db = {
+    prepare(sql) { return { sql, bind() { return this; } }; },
+    async batch(statements) { batchStatements = statements; return [{ meta: { changes: 2 } }, { meta: { changes: 2 } }]; }
+  };
+  const { D1TaskQueue } = await import("../src/d1-task-queue.js");
+  const queue = new D1TaskQueue(db);
+  assert.equal(await queue.recoverExpired(), 2);
+  assert.equal(batchStatements.length, 2);
+  assert.match(batchStatements[0].sql, /attempt_count < max_attempts THEN 'queued' ELSE 'failed'/);
+  assert.match(batchStatements[1].sql, /SET status=\(/);
+  assert.match(batchStatements[1].sql, /status IN \('queued','failed'\)/);
+});
+
+test("D1 worker store batches task profile and task-count updates", async () => {
+  let batchStatements;
+  const db = {
+    prepare(sql) {
+      return {
+        sql, values: [],
+        bind(...values) { this.values = values; return this; },
+        first: async () => null
+      };
+    },
+    async batch(statements) { batchStatements = statements; return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }]; }
+  };
+  const { D1AgentStore } = await import("../src/d1-agent-store.js");
+  const store = new D1AgentStore(db);
+  await store.saveTask("research", "save-1", { status: "queued", task: { prompt: "test" } });
+  assert.equal(batchStatements.length, 2);
+  assert.match(batchStatements[0].sql, /INSERT INTO worker_task_profiles/);
+  assert.match(batchStatements[1].sql, /UPDATE worker_profiles SET task_count/);
+  await assert.rejects(() => store.saveTask("research", "save-2", { status: "unknown", task: {} }), /Unsupported worker task status/);
+});
