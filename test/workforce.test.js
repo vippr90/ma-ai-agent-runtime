@@ -373,3 +373,30 @@ test("D1 worker store batches task profile and task-count updates", async () => 
   assert.match(batchStatements[1].sql, /UPDATE worker_profiles SET task_count/);
   await assert.rejects(() => store.saveTask("research", "save-2", { status: "unknown", task: {} }), /Unsupported worker task status/);
 });
+
+
+test("durable workforce can resume a queued profile after queue-finalization retry", async () => {
+  const store = new InMemoryAgentStore();
+  let runs = 0;
+  const workforce = new AgentWorkforce({
+    store,
+    reviewer: async () => ({ approved: true })
+  });
+  await workforce.register({
+    name: "research",
+    role: "Research",
+    execute: async () => ({ run: ++runs })
+  });
+  await store.saveTask("research", "retry-after-commit-failure", {
+    status: "queued", task: { prompt: "resume me" }, result: { stale: true }
+  });
+  const result = await workforce.delegate({
+    worker: "research",
+    taskId: "retry-after-commit-failure",
+    task: { prompt: "resume me" },
+    resume: true
+  });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.result, { run: 1 });
+  assert.equal(runs, 1);
+});
