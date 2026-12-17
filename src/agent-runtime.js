@@ -36,7 +36,7 @@ export class AgentRuntime {
     if (this.#pending.has(taskId) || this.#running.has(taskId)) {
       throw new TypeError(`Task is already active: ${taskId}`);
     }
-    const state = { taskId, steps, index: 0, results: [], audit: [] };
+    const state = { taskId, steps: structuredClone(steps), index: 0, results: [], audit: [] };
     this.#running.add(taskId);
     try {
       this.#emit(state, { type: "task.started", stepCount: steps.length });
