@@ -85,6 +85,30 @@ export class D1TaskQueue {
     return decode(row);
   }
 
+  async cancel(taskId) {
+    const id = required(taskId, "taskId");
+    const timestamp = isoNow();
+    // A terminal specialist result wins over cancellation so a runner restart
+    // can still reconcile already-completed work instead of losing it.
+    const results = await this.db.batch([
+      this.db.prepare(`UPDATE workforce_queue SET status='cancelled',
+        lease_owner=NULL, lease_expires_at=NULL, updated_at=?
+        WHERE task_id=? AND status IN ('queued','running')
+          AND NOT EXISTS (SELECT 1 FROM worker_task_profiles
+            WHERE task_id=? AND worker_id=workforce_queue.worker_id
+              AND status IN ('completed','needs_review','rejected'))`)
+        .bind(timestamp, id, id),
+      this.db.prepare(`UPDATE worker_task_profiles SET status='cancelled',
+        completed_at=?, updated_at=?
+        WHERE task_id=? AND status NOT IN ('completed','needs_review','rejected')
+          AND EXISTS (SELECT 1 FROM workforce_queue
+            WHERE task_id=? AND worker_id=worker_task_profiles.worker_id AND status='cancelled')`)
+        .bind(timestamp, timestamp, id, id)
+    ]);
+    const item = await this.get(id);
+    return { cancelled: (results[0]?.meta?.changes ?? 0) === 1, task: item };
+  }
+
   async heartbeat(taskId, owner, leaseMs = 60000) {
     if (!Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) throw new TypeError("leaseMs must be between 1000 and 3600000");
     const timestamp = isoNow();
