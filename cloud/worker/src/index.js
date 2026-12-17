@@ -1,3 +1,5 @@
+import { evaluateCapability } from "./eligibility.js";
+
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
@@ -13,10 +15,70 @@ function authorized(request, env) {
   return Boolean(expected && supplied === `Bearer ${expected}`);
 }
 
+function configuredList(value) {
+  return typeof value === "string"
+    ? value.split(",").map((item) => item.trim()).filter(Boolean)
+    : [];
+}
+
 async function recordEvent(env, type, detail = "") {
   await env.DB.prepare(
     "INSERT INTO events (id, event_type, detail, created_at) VALUES (?, ?, ?, ?)"
   ).bind(id(), type, detail, now()).run();
+}
+
+async function evaluateAndStoreCapability(request, env) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+
+  let assessment;
+  try {
+    assessment = evaluateCapability(body, {
+      maxMonthlyCostUsd: 0,
+      cloudOnly: true,
+      connectedServices: configuredList(env.MA_CONNECTED_SERVICES),
+      availablePermissions: configuredList(env.MA_AVAILABLE_PERMISSIONS),
+    });
+  } catch (error) {
+    return json({ error: error.message || "Invalid capability" }, 400);
+  }
+
+  const sourceUrl = typeof body.source_url === "string" && body.source_url.startsWith("https://")
+    ? body.source_url.slice(0, 500)
+    : "";
+  const kind = ["tool", "skill", "framework", "service"].includes(body.kind) ? body.kind : "tool";
+  const metadata = {
+    license: typeof body.license === "string" ? body.license.slice(0, 100) : "",
+    cost_model: body.cost_model ?? "unknown",
+    monthly_cost_usd: body.monthly_cost_usd ?? null,
+    cloud_compatible: body.cloud_compatible ?? null,
+    requires_payment_card: body.requires_payment_card === true,
+    automatic_paid_overage: body.automatic_paid_overage === true,
+    requires_pc: body.requires_pc === true || body.requires_local_pc === true,
+    requires_self_hosted_runner: body.requires_self_hosted_runner === true,
+    required_services: Array.isArray(body.required_services) ? body.required_services.slice(0, 30) : [],
+    required_permissions: Array.isArray(body.required_permissions) ? body.required_permissions.slice(0, 30) : [],
+  };
+  const reviewId = id();
+  const timestamp = now();
+  const priority = Number.isInteger(body.priority) ? Math.max(1, Math.min(1000, body.priority)) : 100;
+
+  const statements = [
+    env.DB.prepare(
+      "INSERT INTO capability_reviews (id, capability_id, name, source_url, kind, decision, reasons_json, metadata_json, evaluated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(reviewId, assessment.id, assessment.name, sourceUrl, kind, assessment.decision,
+      JSON.stringify(assessment.reasons), JSON.stringify(metadata), timestamp),
+    env.DB.prepare("DELETE FROM capability_queue WHERE capability_id = ?").bind(assessment.id),
+  ];
+  if (assessment.queue) {
+    statements.push(env.DB.prepare(
+      "INSERT INTO capability_queue (capability_id, review_id, priority, queued_at) VALUES (?, ?, ?, ?)"
+    ).bind(assessment.id, reviewId, priority, timestamp));
+  }
+  await env.DB.batch(statements);
+  await recordEvent(env, "capability.assessed." + assessment.decision, assessment.id);
+
+  return json({ assessment, queued: assessment.queue }, assessment.queue ? 201 : 200);
 }
 
 async function handleApi(request, env) {
@@ -73,6 +135,24 @@ async function handleApi(request, env) {
     ).bind(memoryId, category || "general", content, timestamp).run();
     await recordEvent(env, "memory.saved", memoryId);
     return json({ memory: { id: memoryId, category: category || "general", content, created_at: timestamp } }, 201);
+  }
+
+  if (path === "/api/capabilities/evaluate" && request.method === "POST") {
+    return evaluateAndStoreCapability(request, env);
+  }
+
+  if (path === "/api/capabilities/queue" && request.method === "GET") {
+    const result = await env.DB.prepare(
+      "SELECT q.capability_id AS id, r.name, r.source_url, r.kind, q.priority, q.queued_at, r.evaluated_at, r.reasons_json, r.metadata_json FROM capability_queue q JOIN capability_reviews r ON r.id = q.review_id ORDER BY q.priority ASC, q.queued_at ASC LIMIT 100"
+    ).all();
+    return json({ queue: result.results || [] });
+  }
+
+  if (path === "/api/capabilities/reviews" && request.method === "GET") {
+    const result = await env.DB.prepare(
+      "SELECT id, capability_id, name, source_url, kind, decision, reasons_json, evaluated_at FROM capability_reviews ORDER BY evaluated_at DESC LIMIT 100"
+    ).all();
+    return json({ reviews: result.results || [] });
   }
 
   return json({ error: "Not found" }, 404);
