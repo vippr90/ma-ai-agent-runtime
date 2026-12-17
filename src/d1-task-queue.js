@@ -40,6 +40,7 @@ export class D1TaskQueue {
 
   async leaseNext({ owner, leaseMs = 60000 } = {}) {
     owner = required(owner, "lease owner");
+    await this.recoverExpired();
     if (!Number.isInteger(leaseMs) || leaseMs < 1000) throw new TypeError("leaseMs must be at least 1000");
     const timestamp = isoNow();
     const expiry = new Date(Date.now() + leaseMs).toISOString();
@@ -89,6 +90,8 @@ export class D1TaskQueue {
       WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
       .bind(resultJson, timestamp, required(taskId, "taskId"), required(owner, "lease owner"), timestamp).run();
     if (!updated.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
+    await this.db.prepare("UPDATE worker_task_profiles SET status='needs_review', result_json=?, review_json=?, updated_at=? WHERE worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?) AND task_id=?")
+      .bind(JSON.stringify(result), JSON.stringify(review), timestamp, taskId, taskId).run();
     return this.get(taskId);
   }
 
