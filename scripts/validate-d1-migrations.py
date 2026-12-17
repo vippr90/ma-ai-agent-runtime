@@ -49,11 +49,11 @@ def main() -> None:
     ).fetchall()
     original_columns = [row[1] for row in db.execute("PRAGMA table_info(tasks)")]
 
-    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql", "0005_agent_workforce.sql"):
+    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql", "0005_agent_workforce.sql", "0006_skill_security.sql"):
         db.executescript((MIGRATIONS / migration).read_text(encoding="utf-8"))
 
     # Both migrations are deliberately safe to re-run.
-    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql", "0005_agent_workforce.sql"):
+    for migration in ("0003_task_approvals.sql", "0004_durable_workflow_state.sql", "0005_agent_workforce.sql", "0006_skill_security.sql"):
         db.executescript((MIGRATIONS / migration).read_text(encoding="utf-8"))
 
     assert db.execute(
@@ -356,8 +356,36 @@ def main() -> None:
     assert db.execute("SELECT status FROM workforce_queue WHERE task_id='restart-exhausted'").fetchone()[0] == "failed"
     assert db.execute("SELECT status FROM worker_task_profiles WHERE task_id='restart-exhausted'").fetchone()[0] == "failed"
 
+    # Durable Skill revocation/quarantine state survives Worker restarts.
+    db.execute(
+        """INSERT INTO skill_security_state
+           (skill_id, status, reason, updated_at, quarantined_at)
+           VALUES ('ma.suspicious', 'quarantined', 'Repeated policy violations',
+                   '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z')"""
+    )
+    db.execute(
+        """INSERT INTO skill_security_events
+           (event_id, skill_id, worker_id, severity, reason, created_at)
+           VALUES ('event-1', 'ma.suspicious', 'research', 'critical',
+                   'digest mismatch', '2026-12-18T00:00:00Z')"""
+    )
+    assert db.execute(
+        "SELECT status FROM skill_security_state WHERE skill_id='ma.suspicious'"
+    ).fetchone()[0] == "quarantined"
+    assert db.execute(
+        "SELECT COUNT(*) FROM skill_security_events WHERE skill_id='ma.suspicious' AND severity='critical'"
+    ).fetchone()[0] == 1
+    db.execute(
+        """UPDATE skill_security_state SET status='revoked', reason='Administrator revocation'
+           WHERE skill_id='ma.suspicious'"""
+    )
+    assert db.execute(
+        "SELECT status FROM skill_security_state WHERE skill_id='ma.suspicious'"
+    ).fetchone()[0] == "revoked"
+    assert db.execute("PRAGMA foreign_key_check").fetchall() == [], "Security migration foreign-key check failed"
+
     db.close()
-    print("PASS: migrations 0003/0004/0005 are additive, re-runnable, and satisfy SQLite constraints")
+    print("PASS: migrations 0003-0006 are additive, re-runnable, and satisfy SQLite constraints")
 
 
 if __name__ == "__main__":
