@@ -73,13 +73,15 @@ export class SkillIsolationMonitor {
   #events = new Map();
   #quarantined = new Set();
 
-  constructor({ quarantine, onEvent = () => {}, threshold = 3, windowMs = 600000, clock = () => Date.now() } = {}) {
+  constructor({ quarantine, onEvent = () => {}, countRecent = null, threshold = 3, windowMs = 600000, clock = () => Date.now() } = {}) {
     if (typeof quarantine !== "function") throw new TypeError("quarantine callback is required");
     if (typeof onEvent !== "function") throw new TypeError("onEvent must be a function");
+    if (countRecent !== null && typeof countRecent !== "function") throw new TypeError("countRecent must be a function");
     if (!Number.isInteger(threshold) || threshold < 1 || threshold > 20) throw new TypeError("threshold must be 1-20");
     if (!Number.isInteger(windowMs) || windowMs < 1000) throw new TypeError("windowMs must be at least 1000");
     this.quarantine = quarantine;
     this.onEvent = onEvent;
+    this.countRecent = countRecent;
     this.threshold = threshold;
     this.windowMs = windowMs;
     this.clock = clock;
@@ -103,8 +105,13 @@ export class SkillIsolationMonitor {
     recent.push(now);
     this.#events.set(skillId, recent);
     const critical = severity === "critical";
-    if (!critical && recent.length < this.threshold) {
-      return { quarantined: false, violations: recent.length, threshold: this.threshold };
+    let violationCount = recent.length;
+    if (this.countRecent) {
+      try { violationCount = await this.countRecent(skillId, new Date(now - this.windowMs).toISOString()); }
+      catch { /* retain isolate-local count if the persistent counter is temporarily unavailable */ }
+    }
+    if (!critical && violationCount < this.threshold) {
+      return { quarantined: false, violations: violationCount, threshold: this.threshold };
     }
     // Local quarantine happens before I/O, so this isolate immediately stops reuse.
     this.#quarantined.add(skillId);
@@ -115,7 +122,7 @@ export class SkillIsolationMonitor {
     } catch (error) {
       return { quarantined: true, revoked: false, error: String(error?.message ?? error).slice(0, 300) };
     }
-    return { quarantined: true, revoked };
+    return { quarantined: true, revoked, violations: violationCount };
   }
 
   async assertActive(skillId) {
