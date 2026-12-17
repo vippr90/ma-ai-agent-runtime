@@ -82,3 +82,29 @@ test("corrupted records fail closed on checksum mismatch", async (t) => {
   await writeFile(path, JSON.stringify(envelope));
   await assert.rejects(() => store.load("integrity"), /checksum mismatch/);
 });
+test("storage failure after a successful side effect remains an uncertain execution", async () => {
+  const persisted = new Map();
+  let writes = 0;
+  const store = {
+    async load(id) { return persisted.has(id) ? structuredClone(persisted.get(id)) : null; },
+    async save(state) {
+      writes += 1;
+      if (writes === 3) throw new Error("simulated disk failure after tool completion");
+      persisted.set(state.taskId, structuredClone(state));
+    },
+    async remove(id) { persisted.delete(id); }
+  };
+  const counter = { value: 0 };
+  const first = new AgentRuntime({ tools: tools(counter), policy: new PolicyEngine({ mode: "open" }), store });
+  await assert.rejects(
+    () => first.run({ taskId: "disk-failure-window", steps: [{ tool: "increment" }] }),
+    /simulated disk failure/
+  );
+  assert.equal(counter.value, 1);
+
+  const restarted = new AgentRuntime({ tools: tools(counter), policy: new PolicyEngine({ mode: "open" }), store });
+  const recovered = await restarted.resume("disk-failure-window");
+  assert.equal(recovered.status, "interrupted");
+  assert.equal(counter.value, 1, "the completed side effect must not be replayed");
+});
+
