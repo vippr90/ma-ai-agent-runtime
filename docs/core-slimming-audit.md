@@ -12,6 +12,8 @@ This does not include local-only projects or disconnected storage repositories.
 2. Removed the duplicate Agent Runtime Tests workflow. The remaining CI workflow tests Node.js 20, 22 and 24 and runs the D1 migration validator.
 3. Removed the misleading `test:coverage` alias from Skill Registry. It only ran `node --test`; it did not collect coverage.
 4. Removed the old manual Cloudflare deployment workflow from this branch. It deployed `cloud/worker` and applied the legacy `cloud/worker/schema.sql`, while the current Workforce code lives under `workers/ma-cloud-workspace` and uses migrations 0002–0005. A replacement deployment path must wait for schema and billing gates.
+5. Made Workforce task submission storage-only: it no longer constructs three AI specialists or requires a provider key just to enqueue. The specialists are initialized only by the scheduled processing path.
+6. Reduced scheduled recovery overhead: the scheduled batch performs one expired-lease sweep, then its three runners claim work without each repeating the same two D1 updates. Standalone runners keep recovery enabled by default.
 
 ## Components intentionally retained
 
