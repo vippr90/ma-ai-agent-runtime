@@ -32,7 +32,12 @@ export function createJsonReviewAdapter({ execute, criteria = "Check factual sup
     }
     try {
       const parsed = JSON.parse(raw.trim());
-      if (typeof parsed.approved !== "boolean") return { approved: false, notes: "Reviewer JSON omitted boolean approved field" };
+      if (typeof parsed.approved !== "boolean") {
+        const verdict = { approved: false, notes: "Reviewer JSON omitted boolean approved field" };
+        store?.saveTask?.(workerName, taskId, { status: "rejected", review: verdict });
+        store?.appendMemory?.(workerName, { type: "review.completed", taskId, approved: false, notes: verdict.notes });
+        return verdict;
+      }
       const verdict = {
         approved: parsed.approved,
         notes: typeof parsed.notes === "string" ? parsed.notes.slice(0, 2000) : ""
