@@ -89,6 +89,14 @@ Groq documents an OpenAI-compatible chat endpoint and API-key authentication. It
 
 ## Memory and queue durability boundary
 
+D1 write safety:
+- D1 adapters require the native batch() API. Queue completion, review handoff, retry/failure state, worker task-profile updates, and task-count maintenance are grouped into transactional batches.
+- Expired lease recovery updates the durable queue and the matching worker-scoped task profile together. A retry returns both records to queued; an exhausted retry budget marks both failed.
+- Queue-to-profile synchronization matches both task_id and worker_id; it must never update another specialist's profile even if a task identifier is reused in that specialist's separate history.
+- Completion/review finalization requires the corresponding worker task profile to exist before the queue row can be finalized. Lease owner and expiry are checked in the same conditional update.
+- Input sizes, status values, memory types, list limits, and identifier lengths are validated before writes. Memory insertion and pruning are one batch.
+- SQLite migration validation exercises single-claim behavior, rollback after an injected second-write failure, retry recovery, and cross-worker isolation. This is a local compatibility test, not proof of production D1 schema or remote concurrency.
+
 `InMemoryAgentStore` and `InMemoryTaskQueue` are volatile. They are useful for tests and same-process orchestration only; they do not survive restart. Use the D1 adapters for durable state only after the cloud safety gates pass.
 
 Migration `0005_agent_workforce.sql` now describes durable worker profiles, isolated memory, task records, and a lease-based queue. `D1AgentStore`, `D1TaskQueue`, and `D1WorkforceRunner` adapters are implemented in source and covered by schema/runner tests. They are NOT connected to a live database or scheduled Worker. A deployment still requires the existing D1 schema/billing gate, a disposable D1 concurrency/restart test, and explicit approval to make any cloud change. The existing D1 schema/table discrepancy and unverified billing/eligibility remain blocking gates. Migration files are design artifacts only until the existing database is reconciled, backed up, tested on a disposable database, and restart/lease/recovery/rollback tests pass. Never claim offline processing before that is completed.
