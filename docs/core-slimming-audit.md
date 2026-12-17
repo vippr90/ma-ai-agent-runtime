@@ -2,38 +2,67 @@
 
 Audit scope: the two GitHub repositories currently available to the connected GitHub integration:
 - `vippr90/ma-ai-agent-runtime`, branch `ma-cloud-dispatcher-design`
-- `vippr90/ma-ai-skill-registry`, default branch `main`
+- `vippr90/ma-ai-skill-registry`, immutable dependency revision `f238ae4de7c282aa533dbf20dc7441e56808d24b`
 
-This does not include local-only projects or disconnected storage repositories.
+This does not include local-only projects, disconnected storage repositories, or live Cloudflare resources.
 
-## Simplifications applied in this branch
+## Architecture now consolidated
 
-1. Consolidated three copies of canonical JSON serialization into `src/json.js`. The same shared helper now serves approval-input hashing, durable queue idempotency comparison, and legacy API request comparison. SHA-256 hex encoding is shared as well.
-2. Removed the duplicate Agent Runtime Tests workflow. The remaining CI workflow tests Node.js 20, 22 and 24 and runs the D1 migration validator.
-3. Removed the misleading `test:coverage` alias from Skill Registry. It only ran `node --test`; it did not collect coverage.
-4. Removed the old manual Cloudflare deployment workflow from this branch. It deployed `cloud/worker` and applied the legacy `cloud/worker/schema.sql`, while the current Workforce code lives under `workers/ma-cloud-workspace` and uses migrations 0002–0005. A replacement deployment path must wait for schema and billing gates.
-5. Made Workforce task submission storage-only: it no longer constructs three AI specialists or requires a provider key just to enqueue. The specialists are initialized only by the scheduled processing path.
-6. Reduced scheduled recovery overhead: the scheduled batch performs one expired-lease sweep, then its three runners claim work without each repeating the same two D1 updates. Standalone runners keep recovery enabled by default.
+1. `workers/ma-cloud-workspace/index.js` is the only Worker implementation.
+2. `cloud/worker/src/index.js` is a compatibility re-export; it contains no request handling or scheduler implementation.
+3. `cloud/worker/wrangler.toml` points at the canonical Worker while retaining the existing dashboard assets. This is one deployment configuration, not two independent Workers.
+4. Existing `/api/tasks` and `/api/memory` routes retain their legacy D1 table contract (`tasks`, `memory`, `events`). Workforce endpoints remain separately feature-flagged and migration-gated.
+5. The old manual deployment workflow was removed from this branch because it applied the legacy schema and targeted the wrong entrypoint.
+
+## Skill Registry cloud integration
+
+The Worker consumes cloud-safe package entrypoints from the separate Skill Registry repository, pinned to immutable commit `f238ae4de7c282aa533dbf20dc7441e56808d24b`.
+
+Implemented:
+- portable static evaluation without Node filesystem dependencies in the cloud path;
+- R2 adapter with a dedicated key namespace and paginated listing;
+- immutable package objects addressed by SHA-256 digest;
+- descriptor written last as the install commit marker;
+- manifest and package-path validation, per-file and total-size limits;
+- integrity verification, static evaluation, explicit trust, enable/disable and removal;
+- authenticated Worker endpoints: `GET/POST /api/skills` and `POST /api/skills/{id}/enable|disable`;
+- fail-closed feature flag and missing-bucket behavior;
+- tests using an in-memory bucket implementation, without creating a real R2 bucket.
+
+Security boundary:
+- New Skills are disabled by default.
+- Enabling requires explicit trust, a reviewed expected digest, successful integrity verification, and passing static-evaluation policy.
+- The Registry stores and evaluates Skill content; it does not execute arbitrary Skill code.
+- The current Worker integration is a cloud management and storage integration. It does not yet mean every enabled Skill is automatically registered as an executable AgentRuntime tool. A separate capability allowlist and runtime handoff must be completed before that claim is made.
+
+## Simplifications applied
+
+1. Consolidated three copies of canonical JSON serialization and SHA-256 formatting into `src/json.js`.
+2. Removed the duplicate Agent Runtime Tests workflow; the remaining CI matrix tests Node.js 20, 22 and 24 and runs the D1 migration validator.
+3. Removed the misleading Skill Registry `test:coverage` alias because it did not collect coverage.
+4. Made Workforce enqueue storage-only; it no longer initializes AI specialists or requires a provider key merely to queue work.
+5. Reduced scheduled recovery overhead to one expired-lease sweep per batch rather than repeating it for each runner.
+6. Kept the legacy Worker entrypoint as a one-line re-export rather than maintaining a second implementation.
 
 ## Components intentionally retained
 
-- `InMemoryAgentStore` and `InMemoryTaskQueue`: lightweight volatile adapters for unit tests and same-process use.
-- `D1AgentStore` and `D1TaskQueue`: durable adapters for Cloudflare D1. They are not duplicate implementations; they provide different persistence guarantees.
-- `AgentRuntime` and `AgentWorkforce`: policy-governed tool execution and specialist delegation are separate responsibilities.
-- `cloud/worker`: retained as the earlier dashboard/API implementation. It may be serving an existing deployment; do not delete or overwrite it without verifying live dependencies.
-- `ma-ai-skill-registry`: retained as the separate trust/integrity boundary for installable skills.
+- In-memory and D1 stores/queues provide different persistence guarantees; neither is a duplicate of the other.
+- AgentRuntime and AgentWorkforce retain separate policy-execution and delegation responsibilities.
+- Dashboard assets remain in `cloud/worker/public`.
+- The filesystem Skill Registry adapter remains useful for local Node.js workflows; the cloud path uses the storage abstraction and R2 adapter.
 
-## Remaining structural issues
+## Remaining gates and limitations
 
-1. Two Worker source trees still exist. The legacy dashboard Worker and the newer Workforce Worker need a deliberate integration design before deployment; they must not be treated as interchangeable.
-2. The newer Workforce Worker lacks a verified Wrangler deployment configuration and a validated production D1 schema.
-3. The workforce queue has no archive/retention policy. Do not auto-delete task or audit data. Add a read-only storage report before deciding retention.
-4. Model-provider free eligibility is not verified. The adapter is code only; no live key or model entitlement is assumed.
-5. Local SQLite checks do not replace remote D1 concurrency, restart, backup and restore tests.
-6. Skill Registry is currently Node.js filesystem-based (`node:fs`, `node:path`, `node:crypto`) and is not directly runnable inside a Cloudflare Worker. It also remains a separate repository rather than an integrated runtime module. A cloud object-storage adapter and an explicit runtime trust hand-off are still needed before claiming cloud-native skill installation.
+1. R2 eligibility and billing are unverified. The Wrangler R2 binding is intentionally absent; no bucket was created.
+2. The production D1 schema discrepancy remains unresolved. No remote migration or deployment is permitted until schema reconciliation, backup/restore and restart/concurrency checks are complete.
+3. Workforce remains disabled unless explicitly configured; model-provider entitlement and secret availability are not verified.
+4. The Skill Registry's R2 descriptor update is not a multi-object transaction. Descriptor-last prevents partially uploaded packages from appearing installed, but concurrent installs for the same Skill ID must be serialized. A transactional catalogue is a future hardening option.
+5. Enabled Skills are not yet automatically mapped to AgentRuntime tools. Runtime capability allowlisting and explicit trust handoff remain a separate required step.
+6. The queue has no archive/retention policy. Do not auto-delete tasks or audit records; produce a read-only footprint report first.
+7. No real-world performance benchmark has been run. Structural reductions are verified, but no measured speedup is claimed.
 
 ## Safety invariants
 
-Do not remove approval checks, independent result review, worker isolation, lease ownership, idempotency, bounded retries, input limits, or transactional D1 updates merely to reduce line count. These are functional safety controls, not accidental bloat.
+Do not remove approval checks, independent result review, worker isolation, lease ownership, idempotency, bounded retries, input limits, integrity checks, explicit trust, or transactional D1 updates merely to reduce line count.
 
-No D1 migration, Cloudflare deployment, secret, cron trigger, paid service, or live data mutation was performed by this audit.
+No Cloudflare deployment, D1 migration, R2 bucket creation, secret, feature-flag activation, paid service, or live data mutation was performed.
