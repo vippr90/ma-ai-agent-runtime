@@ -42,3 +42,29 @@ test("authorization requires a configured token and exact bearer value", () => {
   assert.equal(isAuthorized(new Request("https://example.test", { headers: { authorization: `Bearer ${token}x` } }), token), false);
   assert.equal(isAuthorized(new Request("https://example.test", { headers: { authorization: `Bearer ${token}` } }), ""), false);
 });
+
+
+test("idempotency replay requires the exact same normalized request", async () => {
+  const { matchesIdempotencyRequest } = await import("../workers/ma-cloud-workspace/index.js");
+  const existing = {
+    title: "Find agents",
+    description: "Research",
+    payload_json: JSON.stringify({ type: "github_search", query: "cloudflare agents" })
+  };
+  assert.equal(matchesIdempotencyRequest(existing, {
+    title: "Find agents", description: "Research",
+    payload: { query: "cloudflare agents", type: "github_search" }
+  }), true);
+  assert.equal(matchesIdempotencyRequest(existing, {
+    title: "Find another thing", description: "Research",
+    payload: { type: "github_search", query: "cloudflare agents" }
+  }), false);
+  assert.equal(matchesIdempotencyRequest(existing, {
+    title: "Find agents", description: "Research",
+    payload: { type: "github_search", query: "different query" }
+  }), false);
+  assert.equal(matchesIdempotencyRequest({ ...existing, payload_json: "not-json" }, {
+    title: "Find agents", description: "Research",
+    payload: { type: "github_search", query: "cloudflare agents" }
+  }), false);
+});
