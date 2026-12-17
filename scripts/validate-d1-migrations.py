@@ -129,6 +129,114 @@ def main() -> None:
     assert db.execute("SELECT result_json FROM workforce_queue WHERE task_id = 'queued-1'").fetchone()[0] == '{"ok":true}'
     assert db.execute("SELECT completed_at FROM worker_task_profiles WHERE task_id = 'task-1'").fetchone()[0] == "2026-12-17T00:01:00Z"
 
+    # The queue task ID is global, while worker task profiles are worker-scoped.
+    db.execute(
+        """INSERT INTO worker_profiles (worker_id, role, created_at, updated_at)
+           VALUES ('clerk', 'Clerk', '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z')"""
+    )
+    db.execute(
+        """INSERT INTO worker_task_profiles
+           (task_id, worker_id, status, task_json, created_at, updated_at)
+           VALUES ('shared-task', 'research', 'running', '{}', '2026-12-17', '2026-12-17'),
+                  ('shared-task', 'clerk', 'running', '{}', '2026-12-17', '2026-12-17')"""
+    )
+    db.execute(
+        """INSERT INTO workforce_queue
+           (task_id, worker_id, task_json, status, attempt_count, max_attempts,
+            lease_owner, lease_expires_at, created_at, updated_at)
+           VALUES ('shared-task', 'research', '{}', 'running', 1, 3, 'runner',
+                   '2026-12-18T00:00:00Z', '2026-12-17', '2026-12-17')"""
+    )
+
+    # A second claimant cannot lease the same queued row after the first atomic UPDATE.
+    db.execute(
+        """INSERT INTO workforce_queue
+           (task_id, worker_id, task_json, status, attempt_count, max_attempts, created_at, updated_at)
+           VALUES ('claim-once', 'research', '{}', 'queued', 0, 3, '2026-12-17', '2026-12-17')"""
+    )
+    claim_sql = """UPDATE workforce_queue
+        SET status='running', attempt_count=attempt_count+1, lease_owner='runner-a',
+            lease_expires_at='2026-12-18T00:00:00Z', updated_at='2026-12-17T00:01:00Z'
+        WHERE task_id=(SELECT task_id FROM workforce_queue WHERE status='queued'
+                       ORDER BY priority DESC, created_at ASC LIMIT 1)
+          AND status='queued' RETURNING task_id"""
+    assert db.execute(claim_sql).fetchone()[0] == "claim-once"
+    assert db.execute(claim_sql).fetchone() is None, "A queued task was claimed twice"
+
+    # Completion and profile synchronization must commit or roll back together.
+    try:
+        with db:
+            db.execute(
+                """UPDATE workforce_queue SET status='completed', result_json='{"ok":true}',
+                   lease_owner=NULL, lease_expires_at=NULL, updated_at='2026-12-17T00:02:00Z'
+                   WHERE task_id='shared-task' AND status='running' AND lease_owner='runner'"""
+            )
+            db.execute("UPDATE missing_table SET status='completed'")
+    except sqlite3.OperationalError:
+        pass
+    assert db.execute("SELECT status FROM workforce_queue WHERE task_id='shared-task'").fetchone()[0] == "running", (
+        "Queue update was not rolled back when profile update failed"
+    )
+
+    with db:
+        db.execute(
+            """UPDATE workforce_queue SET status='completed', result_json='{"ok":true}',
+               lease_owner=NULL, lease_expires_at=NULL, updated_at='2026-12-17T00:03:00Z'
+               WHERE task_id='shared-task' AND status='running' AND lease_owner='runner'"""
+        )
+        db.execute(
+            """UPDATE worker_task_profiles SET status='completed', result_json='{"ok":true}',
+               updated_at='2026-12-17T00:03:00Z'
+               WHERE task_id='shared-task'
+                 AND worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id='shared-task')
+                 AND EXISTS (SELECT 1 FROM workforce_queue WHERE task_id='shared-task'
+                             AND status='completed' AND updated_at='2026-12-17T00:03:00Z')"""
+        )
+    assert db.execute(
+        "SELECT status FROM worker_task_profiles WHERE task_id='shared-task' AND worker_id='research'"
+    ).fetchone()[0] == "completed"
+    assert db.execute(
+        "SELECT status FROM worker_task_profiles WHERE task_id='shared-task' AND worker_id='clerk'"
+    ).fetchone()[0] == "running", "Queue synchronization crossed worker boundaries"
+
+    # Expired leases return to queued for retry, or become terminal failures at the retry limit.
+    for task_id, attempts, maximum in (("retry-expired", 1, 3), ("terminal-expired", 3, 3)):
+        db.execute(
+            """INSERT INTO worker_task_profiles
+               (task_id, worker_id, status, task_json, created_at, updated_at)
+               VALUES (?, 'research', 'running', '{}', '2026-12-17', '2026-12-17')""",
+            (task_id,),
+        )
+        db.execute(
+            """INSERT INTO workforce_queue
+               (task_id, worker_id, task_json, status, attempt_count, max_attempts,
+                lease_owner, lease_expires_at, created_at, updated_at)
+               VALUES (?, 'research', '{}', 'running', ?, ?, 'old-runner',
+                       '2026-12-17T00:00:00Z', '2026-12-17', '2026-12-17')""",
+            (task_id, attempts, maximum),
+        )
+    with db:
+        db.execute(
+            """UPDATE workforce_queue
+               SET status=CASE WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
+                   lease_owner=NULL, lease_expires_at=NULL, updated_at='2026-12-17T00:04:00Z'
+               WHERE status='running' AND lease_expires_at <= '2026-12-17T00:04:00Z'"""
+        )
+        db.execute(
+            """UPDATE worker_task_profiles SET status=(
+                   SELECT status FROM workforce_queue
+                   WHERE workforce_queue.task_id=worker_task_profiles.task_id
+                     AND workforce_queue.worker_id=worker_task_profiles.worker_id
+               ), updated_at='2026-12-17T00:04:00Z'
+               WHERE EXISTS (SELECT 1 FROM workforce_queue
+                   WHERE workforce_queue.task_id=worker_task_profiles.task_id
+                     AND workforce_queue.worker_id=worker_task_profiles.worker_id
+                     AND status IN ('queued','failed')
+                     AND updated_at='2026-12-17T00:04:00Z' AND lease_owner IS NULL)"""
+        )
+    assert db.execute("SELECT status FROM worker_task_profiles WHERE task_id='retry-expired'").fetchone()[0] == "queued"
+    assert db.execute("SELECT status FROM worker_task_profiles WHERE task_id='terminal-expired'").fetchone()[0] == "failed"
+
     db.close()
     print("PASS: migrations 0003/0004/0005 are additive, re-runnable, and satisfy SQLite constraints")
 
