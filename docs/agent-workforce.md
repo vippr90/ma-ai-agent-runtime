@@ -15,11 +15,11 @@ The Groq adapter uses native `fetch`; no additional runtime package is installed
 
 ```js
 import {
-  AgentWorkforce, InMemoryAgentStore,
-  createGroqChatAdapter, createJsonReviewAdapter, InMemoryTaskQueue
+  AgentWorkforce, D1AgentStore, D1TaskQueue, D1WorkforceRunner,
+  createGroqChatAdapter, createJsonReviewAdapter
 } from "./src/index.js";
 
-const store = new InMemoryAgentStore();
+const store = new D1AgentStore(env.MA_DB);
 const apiKey = process.env.GROQ_API_KEY; // store only as a secret, never in source control
 
 const checkerAdapter = createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-20b" });\n\nconst workforce = new AgentWorkforce({
@@ -28,7 +28,7 @@ const checkerAdapter = createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-20
   reviewer: createJsonReviewAdapter({ execute: checkerAdapter, store, model: "openai/gpt-oss-20b" })
 });
 
-workforce.register({
+await workforce.register({
   name: "research",
   role: "Research and source synthesis",
   provider: "groq",
@@ -56,9 +56,13 @@ const results = await workforce.delegateMany([
   { worker: "data", taskId: "data-001", task: { prompt: "..." } }
 ]);
 
-// Volatile queue for in-process work only:
-const queue = new InMemoryTaskQueue();
-queue.enqueue({ taskId: "job-001", worker: "research", task: { prompt: "..." } });
+// Durable D1 queue: enqueue only after worker profile registration.
+const queue = new D1TaskQueue(env.MA_DB);
+await queue.enqueue({ taskId: "job-001", worker: "research", task: { prompt: "..." } });
+
+// Cloudflare scheduled handler can construct D1WorkforceRunner and run one claimed job.
+const runner = new D1WorkforceRunner({ queue, workforce, owner: crypto.randomUUID() });
+await runner.runOne();
 ```
 
 The model IDs above are examples from the provider's published model catalog, not a guarantee that a given account currently has access. Verify the account's available models and rate limits before use. Do not send confidential or personal data to a provider unless the data terms and user authorization permit it.
@@ -69,15 +73,15 @@ Groq documents an OpenAI-compatible chat endpoint and API-key authentication. It
 
 ## Memory and queue durability boundary
 
-`InMemoryAgentStore` and `InMemoryTaskQueue` are volatile. They are useful for tests and same-process orchestration only; they do not survive restart and cannot continue work while the host is offline.
+`InMemoryAgentStore` and `InMemoryTaskQueue` are volatile. They are useful for tests and same-process orchestration only; they do not survive restart. Use the D1 adapters for durable state only after the cloud safety gates pass.
 
-Migration `0005_agent_workforce.sql` now describes durable worker profiles, isolated memory, task records, and a lease-based queue. It is a design artifact only and has NOT been applied. A durable D1 adapter and offline runner are intentionally NOT enabled. The existing D1 schema/table discrepancy and unverified billing/eligibility remain blocking gates. Migration files are design artifacts only until the existing database is reconciled, backed up, tested on a disposable database, and restart/lease/recovery/rollback tests pass. Never claim offline processing before that is completed.
+Migration `0005_agent_workforce.sql` now describes durable worker profiles, isolated memory, task records, and a lease-based queue. `D1AgentStore`, `D1TaskQueue`, and `D1WorkforceRunner` adapters are implemented in source and covered by schema/runner tests. They are NOT connected to a live database or scheduled Worker. A deployment still requires the existing D1 schema/billing gate, a disposable D1 concurrency/restart test, and explicit approval to make any cloud change. The existing D1 schema/table discrepancy and unverified billing/eligibility remain blocking gates. Migration files are design artifacts only until the existing database is reconciled, backed up, tested on a disposable database, and restart/lease/recovery/rollback tests pass. Never claim offline processing before that is completed.
 
 ## Safety and limits
 
 - API keys are supplied at runtime and never written to worker memory or task records.
 - The Groq adapter limits prompts to 20,000 characters, applies a request timeout, and forwards cancellation signals.
-- Each worker's memory is scoped by worker identity. A durable implementation must enforce the same isolation at the database query and authorization layers.
+- Each worker's memory is scoped by worker identity. The D1 adapter scopes every profile, memory, and task query by worker identity; database constraints enforce worker ownership.
 - The reviewer is separate from the specialist execution function. It must fail closed.
 - The in-memory queue has capacity limits, lease ownership, bounded attempts, and recovery of expired leases. It is not a durable message broker.
 - Do not expose shell, filesystem, account, payment, or other sensitive tools directly to model output. Sensitive actions must still pass the AgentRuntime PolicyEngine and explicit approval.
