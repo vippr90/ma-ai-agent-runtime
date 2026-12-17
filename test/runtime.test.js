@@ -171,3 +171,35 @@ test("approval resumes the original plan snapshot after caller mutation", async 
   assert.equal(completed.results[0].output, 5);
   assert.equal(counter.value, 1);
 });
+
+test("all tools are resolved before the first task side effect", async () => {
+  const counter = { value: 0 };
+  const runtime = new AgentRuntime({
+    tools: makeTools(counter),
+    policy: new PolicyEngine({ mode: "open" })
+  });
+  await assert.rejects(
+    () => runtime.run({
+      taskId: "t-preflight",
+      steps: [
+        { tool: "add", input: { a: 10, b: 20 } },
+        { tool: "missing-tool", input: {} }
+      ]
+    }),
+    /Tool not registered: missing-tool/
+  );
+  assert.equal(counter.value, 0);
+});
+
+test("malformed plan steps are rejected before execution", async () => {
+  const counter = { value: 0 };
+  const runtime = new AgentRuntime({
+    tools: makeTools(counter),
+    policy: new PolicyEngine({ mode: "open" })
+  });
+  await assert.rejects(
+    () => runtime.run({ taskId: "t-invalid-step", steps: [{ tool: "add" }, null] }),
+    /Invalid step at position 2/
+  );
+  assert.equal(counter.value, 0);
+});
