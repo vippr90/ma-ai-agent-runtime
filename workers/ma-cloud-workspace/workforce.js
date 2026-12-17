@@ -56,8 +56,8 @@ async function buildSkillContext(registry, ids, worker, securityStore, workerPol
     loaded.push(skill);
   }
   const context = loaded.map(skill =>
-    `--- SKILL ${skill.id} v${skill.version} (SHA-256 ${skill.digest}; evaluation: ${skill.evaluation}) ---\\n${skill.content}`
-  ).join("\\n\\n");
+    `--- SKILL ${skill.id} v${skill.version} (SHA-256 ${skill.digest}; evaluation: ${skill.evaluation}) ---\n${skill.content}`
+  ).join("\n\n");
   if (context.length > 16000) throw new Error("Combined Skill context exceeds the runtime limit");
   return context;
 }
