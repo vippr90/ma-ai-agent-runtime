@@ -108,3 +108,25 @@ test("storage failure after a successful side effect remains an uncertain execut
   assert.equal(counter.value, 1, "the completed side effect must not be replayed");
 });
 
+test("a rejected tool call is persisted as uncertain and is not replayed", async (t) => {
+  const store = await fixture(t);
+  const counter = { value: 0 };
+  const registry = new ToolRegistry();
+  registry.register({
+    name: "side-effect-then-error",
+    execute: () => {
+      counter.value += 1;
+      throw new Error("connection lost after remote commit");
+    }
+  });
+  const first = new AgentRuntime({ tools: registry, policy: new PolicyEngine({ mode: "open" }), store });
+  const result = await first.run({ taskId: "tool-error-window", steps: [{ tool: "side-effect-then-error" }] });
+  assert.equal(result.status, "interrupted");
+  assert.equal(result.recovery, "manual_reconciliation_required");
+  assert.equal(counter.value, 1);
+
+  const restarted = new AgentRuntime({ tools: registry, policy: new PolicyEngine({ mode: "open" }), store });
+  const recovered = await restarted.resume("tool-error-window");
+  assert.equal(recovered.status, "interrupted");
+  assert.equal(counter.value, 1, "the uncertain external side effect must not be replayed");
+});
