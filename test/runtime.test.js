@@ -131,3 +131,24 @@ test("pending task can be cancelled and cannot later be resumed", async () => {
   assert.equal(runtime.cancel("t-cancel"), false);
   await assert.rejects(() => runtime.resume("t-cancel", { taskId: "t-cancel", toolName: "add", approved: true }), /No task is awaiting approval/);
 });
+
+test("registry metadata is isolated from caller mutation", () => {
+  const schema = { type: "object", properties: { input: { type: "string" } } };
+  const tags = ["safe"];
+  const tools = new ToolRegistry();
+  tools.register({ name: "snapshot", inputSchema: schema, tags, execute: () => true });
+
+  schema.properties.input.type = "number";
+  tags.push("changed");
+  const registered = tools.get("snapshot");
+  assert.equal(registered.inputSchema.properties.input.type, "string");
+  assert.deepEqual(registered.tags, ["safe"]);
+  assert.throws(() => { registered.inputSchema.properties.input.type = "number"; }, TypeError);
+  assert.throws(() => { registered.tags.push("changed"); }, TypeError);
+
+  const listed = tools.list();
+  listed[0].inputSchema.properties.input.type = "boolean";
+  listed[0].tags.push("listed-change");
+  assert.equal(tools.get("snapshot").inputSchema.properties.input.type, "string");
+  assert.deepEqual(tools.get("snapshot").tags, ["safe"]);
+});
