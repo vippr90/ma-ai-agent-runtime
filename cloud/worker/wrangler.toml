@@ -1,5 +1,5 @@
 name = "ma-cloud-workspace"
-main = "src/index.js"
+main = "../../workers/ma-cloud-workspace/index.js"
 compatibility_date = "2026-12-13"
 
 [assets]
