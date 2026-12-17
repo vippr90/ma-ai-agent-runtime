@@ -63,6 +63,16 @@ export class D1WorkforceRunner {
       error: { message: String(leaseError?.message ?? leaseError ?? "Task lease was lost") }
     });
 
+    const leaseOutcome = async () => {
+      try {
+        const latest = await this.queue.get?.(item.taskId);
+        if (latest?.status === "cancelled") return { status: "cancelled", taskId: item.taskId };
+      } catch {
+        // If durable state cannot be read, retain the conservative lease-lost result.
+      }
+      return leaseLost();
+    };
+
     if (typeof this.queue.heartbeat === "function") {
       heartbeatTimer = setInterval(() => { void renew(); }, this.heartbeatIntervalMs);
     }
@@ -76,7 +86,7 @@ export class D1WorkforceRunner {
         signal: controller.signal
       });
       await stopHeartbeat();
-      if (leaseError) return leaseLost();
+      if (leaseError) return await leaseOutcome();
 
       if (outcome.status === "duplicate") {
         const saved = await this.workforce.store?.getTask?.(item.worker, item.taskId);
