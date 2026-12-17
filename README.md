@@ -154,3 +154,8 @@ This narrows the authorization-to-execution race without adding a distributed lo
 
 
 The runtime invokes the tool synchronously immediately after the final deny-state check; the `tool.started` observer notification is emitted after invocation begins. This prevents a synchronous event observer from creating a revoke between the last authorization check and the tool call itself.
+
+
+### Running task cancellation
+
+`AgentRuntime.run({ taskId, steps, signal })` accepts an optional standard `AbortSignal`. `runtime.cancel(taskId)` now aborts an active task as well as cancelling a task waiting for approval. The signal is passed to each tool as `context.signal`; abort-aware tools should stop their own in-flight work promptly. If a tool ignores cancellation and later resolves, the runtime records that completed step, returns `cancelled`, and does not start subsequent steps. This is cooperative cancellation, not a rollback: an external side effect already accepted by a tool cannot be undone by the runtime.
