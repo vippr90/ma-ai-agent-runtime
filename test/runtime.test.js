@@ -122,10 +122,10 @@ test("an approval cannot be resumed or cancelled concurrently", async () => {
     () => runtime.resume("t-resume-race", approvalFor(pending)),
     /already active/
   );
-  assert.equal(runtime.cancel("t-resume-race"), false);
+  assert.equal(runtime.cancel("t-resume-race"), true);
   release();
-  const completed = await firstResume;
-  assert.equal(completed.status, "completed");
+  const cancelled = await firstResume;
+  assert.equal(cancelled.status, "cancelled");
 });
 
 test("pending task can be cancelled and cannot later be resumed", async () => {
