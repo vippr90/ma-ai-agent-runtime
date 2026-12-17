@@ -30,6 +30,7 @@ This does not include local-only projects or disconnected storage repositories.
 3. The workforce queue has no archive/retention policy. Do not auto-delete task or audit data. Add a read-only storage report before deciding retention.
 4. Model-provider free eligibility is not verified. The adapter is code only; no live key or model entitlement is assumed.
 5. Local SQLite checks do not replace remote D1 concurrency, restart, backup and restore tests.
+6. Skill Registry is currently Node.js filesystem-based (`node:fs`, `node:path`, `node:crypto`) and is not directly runnable inside a Cloudflare Worker. It also remains a separate repository rather than an integrated runtime module. A cloud object-storage adapter and an explicit runtime trust hand-off are still needed before claiming cloud-native skill installation.
 
 ## Safety invariants
 
