@@ -14,6 +14,7 @@ async function inputDigest(input) {
 
 export class AgentRuntime {
   #pending = new Map();
+  #running = new Set();
 
   constructor({ tools, policy, maxSteps = 8, onEvent = () => {}, verifyApproval = async () => false }) {
     if (!tools || !policy) throw new TypeError("tools and policy are required");
@@ -32,21 +33,34 @@ export class AgentRuntime {
     if (!taskId || typeof taskId !== "string") throw new TypeError("taskId is required");
     if (!Array.isArray(steps)) throw new TypeError("steps must be an array");
     if (steps.length > this.maxSteps) throw new StepLimitError(this.maxSteps);
-    if (this.#pending.has(taskId)) throw new TypeError(`Task already awaits approval: ${taskId}`);
+    if (this.#pending.has(taskId) || this.#running.has(taskId)) {
+      throw new TypeError(`Task is already active: ${taskId}`);
+    }
     const state = { taskId, steps, index: 0, results: [], audit: [] };
-    this.#emit(state, { type: "task.started", stepCount: steps.length });
-    return this.#continue(state);
+    this.#running.add(taskId);
+    try {
+      this.#emit(state, { type: "task.started", stepCount: steps.length });
+      return await this.#continue(state);
+    } finally {
+      this.#running.delete(taskId);
+    }
   }
 
   async resume(taskId, approval) {
     const state = this.#pending.get(taskId);
     if (!state) throw new TypeError(`No task is awaiting approval: ${taskId}`);
-    return this.#continue(state, approval);
+    if (this.#running.has(taskId)) throw new TypeError(`Task is already active: ${taskId}`);
+    this.#running.add(taskId);
+    try {
+      return await this.#continue(state, approval);
+    } finally {
+      this.#running.delete(taskId);
+    }
   }
 
   cancel(taskId) {
     const state = this.#pending.get(taskId);
-    if (!state) return false;
+    if (!state || this.#running.has(taskId)) return false;
     this.#pending.delete(taskId);
     this.#emit(state, { type: "task.cancelled", step: state.index + 1 });
     return true;
