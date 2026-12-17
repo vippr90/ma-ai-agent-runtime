@@ -152,6 +152,27 @@ export class AgentRuntime {
         throw new PolicyDeniedError(tool.name, decision.reason);
       }
 
+      if (step.skillId !== undefined) {
+        let executionAllowed = false;
+        try {
+          executionAllowed = await this.authorizeTool({
+            skillId: step.skillId, toolName: tool.name, workerRole: this.workerRole,
+            taskId: state.taskId, step: index + 1, phase: "pre-execution"
+          }) === true;
+        } catch {
+          executionAllowed = false;
+        }
+        if (!executionAllowed) {
+          this.#pending.delete(state.taskId);
+          this.#emit(state, {
+            type: "skill.execution_blocked", step: index + 1,
+            tool: tool.name, skillId: step.skillId,
+            reason: "Skill was revoked, quarantined, or its security state is unavailable"
+          });
+          throw new PolicyDeniedError(tool.name, "Skill security state no longer permits execution");
+        }
+      }
+
       this.#emit(state, { type: "tool.started", step: index + 1, tool: tool.name });
       try {
         const output = await tool.execute(step.input ?? {}, { taskId: state.taskId, step: index + 1 });
