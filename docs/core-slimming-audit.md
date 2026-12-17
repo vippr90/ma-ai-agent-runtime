@@ -71,3 +71,12 @@ Security boundary:
 Do not remove approval checks, independent result review, worker isolation, lease ownership, idempotency, bounded retries, input limits, integrity checks, explicit trust, or transactional D1 updates merely to reduce line count.
 
 No Cloudflare deployment, D1 migration, R2 bucket creation, secret, feature-flag activation, paid service, or live data mutation was performed.
+
+
+### Worker permission and Skill isolation hardening
+- Added role-specific capability ceilings for research, data and clerk specialists; host tool mappings remain empty until actual tools are registered and reviewed, so there are no accidental grants.
+- Added a role-bound AgentRuntime factory that always supplies the Worker role and registry-backed authorization callback.
+- Added a rolling violation monitor: three policy violations in ten minutes quarantine a Skill; integrity/digest/manifest tampering signals quarantine immediately.
+- Added D1-persisted quarantine/revocation state and security event trail. Quarantine is committed before attempting to disable the object-storage descriptor; a restart checks the persisted deny state.
+- Added authenticated quarantine and security-status endpoints; restoring a quarantined Skill requires an explicit review primitive and is not automatic.
+- Added migration 0006 and local SQLite validation. Remote D1 remains untouched and must be migrated only after existing schema/billing/backup gates pass.
