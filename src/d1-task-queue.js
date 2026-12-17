@@ -86,13 +86,17 @@ export class D1TaskQueue {
   async needsReview(taskId, owner, result, review) {
     const timestamp = isoNow();
     const resultJson = JSON.stringify({ result, review });
+    if (new TextEncoder().encode(resultJson).byteLength > this.maxTaskBytes * 4) {
+      throw new TypeError("Task review payload exceeds configured size limit");
+    }
+    const workerTaskStatus = review?.status === "rejected" ? "rejected" : "needs_review";
     const updated = await this.db.prepare(`UPDATE workforce_queue SET status='needs_review', result_json=?,
       lease_owner=NULL, lease_expires_at=NULL, updated_at=?
       WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
       .bind(resultJson, timestamp, required(taskId, "taskId"), required(owner, "lease owner"), timestamp).run();
     if (!updated.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
-    await this.db.prepare("UPDATE worker_task_profiles SET status='needs_review', result_json=?, review_json=?, updated_at=? WHERE worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?) AND task_id=?")
-      .bind(JSON.stringify(result), JSON.stringify(review), timestamp, taskId, taskId).run();
+    await this.db.prepare("UPDATE worker_task_profiles SET status=?, result_json=?, review_json=?, updated_at=? WHERE worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?) AND task_id=?")
+      .bind(workerTaskStatus, JSON.stringify(result), JSON.stringify(review), timestamp, taskId, taskId).run();
     return this.get(taskId);
   }
 
