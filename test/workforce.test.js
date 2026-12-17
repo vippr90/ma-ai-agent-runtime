@@ -140,3 +140,16 @@ test("worker profile refuses a reused task ID instead of overwriting its record"
   assert.equal(duplicate.status, "duplicate");
   assert.equal(store.getTask("clerk", "same-id").task.value, 1);
 });
+
+test("worker memory and task records enforce size bounds", () => {
+  const store = new InMemoryAgentStore({ maxEntryBytes: 64 });
+  store.ensureWorker({ worker: "bounded", role: "Bounded" });
+  assert.throws(() => store.appendMemory("bounded", { content: "x".repeat(100) }), /size limit/);
+  assert.throws(() => store.saveTask("bounded", "large", { payload: "x".repeat(300) }), /size limit/);
+});
+
+test("queue rejects oversized payloads before storing them", () => {
+  const queue = new InMemoryTaskQueue({ maxTaskBytes: 16 });
+  assert.throws(() => queue.enqueue({ taskId: "large", worker: "worker", task: { content: "x".repeat(100) } }), /size limit/);
+  assert.equal(queue.list().length, 0);
+});
