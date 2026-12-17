@@ -67,7 +67,7 @@ export class D1AgentStore {
     const timestamp = now();
     if (!Number.isInteger(limit) || limit < 1 || limit > this.maxMemoryEntries) throw new TypeError("memory limit is outside configured bounds");
     const memoryType = id(entry.type ?? "note", "memory type");
-    if (memoryType.length > 80 || /[\\u0000-\\u001f\\u007f]/.test(memoryType)) throw new TypeError("memory type is invalid");
+    if (memoryType.length > 80 || /[\u0000-\u001f\u007f]/.test(memoryType)) throw new TypeError("memory type is invalid");
     const memoryId = crypto.randomUUID();
     const keep = Math.min(limit, this.maxMemoryEntries);
     await this.db.batch([
