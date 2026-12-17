@@ -42,7 +42,7 @@ Next step / completed
 
 The planner's output is untrusted input. The runtime currently validates task shape and policy, but does not yet validate tool input against JSON Schema. A registered tool is trusted code and runs inside the host process. The runtime is not a security sandbox.
 
-Pending task state and audit records are in memory only. Process termination loses them. Human approval must be delivered by a trusted application layer; a caller-controlled JavaScript object is not an authentication mechanism. Production integrations must authenticate approvers and persist approval decisions outside this library.
+Without a configured store, pending task state and audit records are in memory only. With the optional `JsonFileTaskStore`, snapshots survive process restarts. Human approval must still be delivered by a trusted application layer; a caller-controlled JavaScript object is not an authentication mechanism. Production integrations must authenticate approvers. The built-in file store is single-process and is not an encrypted or tamper-proof audit database.
 
 
 ## Durable task state (optional adapter)
