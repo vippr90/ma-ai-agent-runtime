@@ -2,7 +2,7 @@
 
 Audit scope: the two GitHub repositories currently available to the connected GitHub integration:
 - `vippr90/ma-ai-agent-runtime`, branch `ma-cloud-dispatcher-design`
-- `vippr90/ma-ai-skill-registry`, immutable dependency revision `d20816ad3d0790ce8b7b7be3905b63f166fd6e8e`
+- `vippr90/ma-ai-skill-registry`, immutable dependency revision `50f34c709f9445851edafbd75a738ecedba9cf1c`
 
 This does not include local-only projects, disconnected storage repositories, or live Cloudflare resources.
 
@@ -30,7 +30,9 @@ Implemented:
 - tests using an in-memory bucket implementation, without creating a real R2 bucket;
 - runtime loader that reads only explicitly enabled/trusted Skills, rechecks package integrity and manifest consistency, re-runs static evaluation, and enforces entry-size limits;
 - Workforce task selection through up to five unique `skillIds`, validated before enqueue and revalidated before execution;
-- Skill entry text delivered to the model only as subordinate reference context, with explicit system-level precedence and size limits.
+- Skill entry text delivered to the model only as subordinate reference context, with explicit system-level precedence and size limits;
+- host-owned Skill capability policy maps declared labels to exact tool names; each Skill-tagged runtime step requires a separate registry-backed authorization check;
+- no default capability grants are configured, and ordinary host-originated tool calls retain their existing behavior.
 
 Security boundary:
 - New Skills are disabled by default.
