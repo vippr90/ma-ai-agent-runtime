@@ -50,7 +50,7 @@ export class AgentWorkforce {
     if (!specialist) throw new TypeError(`Worker not registered: ${worker}`);
     if (typeof taskId !== "string" || !taskId.trim()) throw new TypeError("taskId is required");
     if (signal?.aborted) throw new DOMException("Task aborted", "AbortError");
-    const taskKey = `${worker}: ${taskId}`;
+    const taskKey = JSON.stringify([worker, taskId]);
     if (this.#runningTaskIds.has(taskKey)) {
       return { status: "busy", taskId, worker, reason: "this task is already running for the worker" };
     }
