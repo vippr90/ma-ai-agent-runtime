@@ -1,9 +1,12 @@
 import { D1TaskQueue } from "../../src/d1-task-queue.js";
+import { CloudSkillRegistry } from "ma-ai-skill-registry/cloud";
+import { R2SkillStorage } from "ma-ai-skill-registry/r2-storage";
 import { sha256Hex } from "../../src/json.js";
 import { D1WorkforceRunner } from "../../src/d1-workforce-runner.js";
 import { createCloudWorkforce, normalizeWorkforceTask } from "./workforce.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_SKILL_BODY_BYTES = 6 * 1024 * 1024;
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -37,7 +40,7 @@ async function recordEvent(env, type, detail = "") {
   ).bind(uuid(), type, String(detail).slice(0, 2000), now()).run();
 }
 
-async function readJsonLimited(request) {
+async function readJsonLimited(request, maxBytes = MAX_BODY_BYTES) {
   const reader = request.body?.getReader();
   if (!reader) return { error: "Invalid JSON", status: 400 };
   const chunks = [];
@@ -46,7 +49,7 @@ async function readJsonLimited(request) {
     const { done, value } = await reader.read();
     if (done) break;
     total += value.byteLength;
-    if (total > MAX_BODY_BYTES) { await reader.cancel(); return { error: "Request body too large", status: 413 }; }
+    if (total > maxBytes) { await reader.cancel(); return { error: "Request body too large", status: 413 }; }
     chunks.push(value);
   }
   const bytes = new Uint8Array(total);
@@ -77,6 +80,52 @@ async function handleApi(request, env) {
     return json({ ok: true, service: "ma-cloud-workspace", timestamp: now() });
   }
   if (!isAuthorized(request, env.MA_ADMIN_TOKEN)) return json({ error: "Unauthorized" }, 401);
+
+  if (path === "/api/skills" && (request.method === "GET" || request.method === "POST")) {
+    if (env.MA_SKILL_REGISTRY_ENABLED !== "true") return json({ error: "Skill Registry is not enabled" }, 503);
+    if (!env.SKILLS) return json({ error: "Skill object storage binding is not configured" }, 503);
+    const registry = new CloudSkillRegistry(new R2SkillStorage(env.SKILLS));
+    if (request.method === "GET") return json({ skills: await registry.list() });
+    const parsed = await readJsonLimited(request, MAX_SKILL_BODY_BYTES);
+    if (parsed.error) return json({ error: parsed.error }, parsed.status);
+    try {
+      const installed = await registry.install(parsed.body);
+      await recordEvent(env, "skill.installed", JSON.stringify({ id: installed.id, digest: installed.digest }));
+      return json({ skill: installed }, 201);
+    } catch (error) {
+      return json({ error: String(error?.message ?? error).slice(0, 1000) }, 400);
+    }
+  }
+
+  const skillAction = path.match(/^\\/api\\/skills\\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\\/(enable|disable)$/);
+  if (skillAction && request.method === "POST") {
+    if (env.MA_SKILL_REGISTRY_ENABLED !== "true") return json({ error: "Skill Registry is not enabled" }, 503);
+    if (!env.SKILLS) return json({ error: "Skill object storage binding is not configured" }, 503);
+    const registry = new CloudSkillRegistry(new R2SkillStorage(env.SKILLS));
+    const [, skillId, action] = skillAction;
+    if (action === "disable") {
+      try {
+        const result = await registry.disable(skillId);
+        await recordEvent(env, "skill.disabled", skillId);
+        return json({ skill: result });
+      } catch (error) {
+        return json({ error: String(error?.message ?? error).slice(0, 1000) }, 404);
+      }
+    }
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, parsed.status);
+    try {
+      const result = await registry.enable(skillId, {
+        trust: parsed.body?.trust === true,
+        expectedDigest: parsed.body?.expectedDigest,
+        acceptFindings: parsed.body?.acceptFindings === true
+      });
+      await recordEvent(env, "skill.enabled", JSON.stringify({ id: skillId, digest: result.digest }));
+      return json({ skill: result });
+    } catch (error) {
+      return json({ error: String(error?.message ?? error).slice(0, 1000) }, 400);
+    }
+  }
 
   if (path === "/api/workforce/tasks" && request.method === "GET") {
     if (env.MA_WORKFORCE_ENABLED !== "true") return json({ error: "Workforce is not enabled" }, 503);
