@@ -173,15 +173,24 @@ export class AgentRuntime {
         }
       }
 
-      this.#emit(state, { type: "tool.started", step: index + 1, tool: tool.name });
+      let executionInvoked = false;
       try {
-        const output = await tool.execute(step.input ?? {}, { taskId: state.taskId, step: index + 1 });
+        // Invoke immediately after the final authorization check. Emit the
+        // observer event only after invocation so a synchronous observer
+        // cannot revoke the Skill in the gap before the side effect begins.
+        const pendingExecution = tool.execute(step.input ?? {}, { taskId: state.taskId, step: index + 1 });
+        executionInvoked = true;
+        this.#emit(state, { type: "tool.started", step: index + 1, tool: tool.name });
+        const output = await pendingExecution;
         state.results.push({ step: index + 1, tool: tool.name, output });
         this.#emit(state, { type: "tool.completed", step: index + 1, tool: tool.name });
         state.index += 1;
         approval = undefined; // approvals are single-use and bound to one exact input digest
       } catch (error) {
         this.#pending.delete(state.taskId);
+        if (!executionInvoked) {
+          this.#emit(state, { type: "tool.started", step: index + 1, tool: tool.name });
+        }
         this.#emit(state, { type: "tool.failed", step: index + 1, tool: tool.name, error: error.message });
         this.#emit(state, { type: "task.failed", step: index + 1 });
         return {
