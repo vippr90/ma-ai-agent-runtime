@@ -221,3 +221,24 @@ test("durable runner resumes reclaimed tasks and retries failed jobs", async () 
   assert.equal(delegated.resume, true);
   assert.equal(result.status, "queued");
 });
+
+
+test("durable runner reconciles saved completed work after queue-finalization interruption", async () => {
+  const calls = [];
+  const queue = {
+    leaseNext: async () => ({ taskId: "durable-reconcile", worker: "research", task: {}, attempts: 2 }),
+    complete: async (...args) => calls.push(args),
+    needsReview: async () => {},
+    fail: async () => { throw new Error("must reconcile instead of retrying"); }
+  };
+  const workforce = {
+    store: { getTask: async () => ({ status: "completed", result: { answer: 7 } }) },
+    delegate: async () => ({ status: "duplicate" })
+  };
+  const { D1WorkforceRunner } = await import("../src/d1-workforce-runner.js");
+  const runner = new D1WorkforceRunner({ queue, workforce, owner: "runner" });
+  const result = await runner.runOne();
+  assert.equal(result.reconciled, true);
+  assert.equal(result.status, "completed");
+  assert.equal(calls.length, 1);
+});
