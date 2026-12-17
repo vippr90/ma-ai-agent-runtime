@@ -240,6 +240,122 @@ def main() -> None:
     assert db.execute("SELECT status FROM worker_task_profiles WHERE task_id='retry-expired'").fetchone()[0] == "queued"
     assert db.execute("SELECT status FROM worker_task_profiles WHERE task_id='terminal-expired'").fetchone()[0] == "failed"
 
+
+    # Process restart matrix: outage before claim leaves work queued; a crash
+    # after claim is recovered after lease expiry and can be claimed by a new owner.
+    db.execute(
+        """INSERT INTO worker_task_profiles
+           (task_id, worker_id, status, task_json, created_at, updated_at)
+           VALUES ('restart-before-work', 'research', 'queued', '{}', '2026-12-17', '2026-12-17')"""
+    )
+    db.execute(
+        """INSERT INTO workforce_queue
+           (task_id, worker_id, task_json, status, attempt_count, max_attempts, created_at, updated_at)
+           VALUES ('restart-before-work', 'research', '{}', 'queued', 0, 3, '2026-12-17', '2026-12-17')"""
+    )
+    # A lost connection before a successful claim has no durable side effect.
+    assert db.execute("SELECT status FROM workforce_queue WHERE task_id='restart-before-work'").fetchone()[0] == "queued"
+    db.execute(
+        """UPDATE workforce_queue SET status='running', attempt_count=attempt_count+1,
+           lease_owner='crashed-runner', lease_expires_at='2026-12-17T00:05:00Z'
+           WHERE task_id='restart-before-work' AND status='queued'"""
+    )
+    db.execute("UPDATE worker_task_profiles SET status='running' WHERE task_id='restart-before-work'")
+    # Expired lease: recovery releases the stale owner and requeues within retry budget.
+    db.execute(
+        """UPDATE workforce_queue SET status=CASE
+             WHEN EXISTS (SELECT 1 FROM worker_task_profiles p
+               WHERE p.task_id=workforce_queue.task_id AND p.worker_id=workforce_queue.worker_id
+                 AND p.status IN ('completed','needs_review','rejected')) THEN 'queued'
+             WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
+           lease_owner=NULL, lease_expires_at=NULL, updated_at='2026-12-17T00:06:00Z'
+           WHERE task_id='restart-before-work' AND status='running'
+             AND lease_expires_at <= '2026-12-17T00:06:00Z'"""
+    )
+    db.execute(
+        """UPDATE worker_task_profiles SET status=CASE
+             WHEN status IN ('completed','needs_review','rejected') THEN status
+             ELSE (SELECT status FROM workforce_queue WHERE task_id=worker_task_profiles.task_id
+                   AND worker_id=worker_task_profiles.worker_id) END,
+           updated_at='2026-12-17T00:06:00Z'
+           WHERE task_id='restart-before-work'"""
+    )
+    assert db.execute("SELECT status FROM workforce_queue WHERE task_id='restart-before-work'").fetchone()[0] == "queued"
+    # A new runner owns the next lease; the stale process cannot commit.
+    db.execute(
+        """UPDATE workforce_queue SET status='running', attempt_count=attempt_count+1,
+           lease_owner='restarted-runner', lease_expires_at='2026-12-17T00:10:00Z'
+           WHERE task_id='restart-before-work' AND status='queued'"""
+    )
+    stale = db.execute(
+        """UPDATE workforce_queue SET status='completed'
+           WHERE task_id='restart-before-work' AND status='running'
+             AND lease_owner='crashed-runner'"""
+    )
+    assert stale.rowcount == 0, "A stale process must not finalize a reclaimed task"
+    assert db.execute("SELECT lease_owner FROM workforce_queue WHERE task_id='restart-before-work'").fetchone()[0] == "restarted-runner"
+
+    # Crash after durable worker completion but before queue finalization:
+    # keep the accepted result terminal and requeue only for reconciliation,
+    # even if the ordinary retry budget has already been exhausted.
+    db.execute(
+        """INSERT INTO worker_task_profiles
+           (task_id, worker_id, status, task_json, result_json, created_at, updated_at)
+           VALUES ('saved-before-crash', 'research', 'completed', '{}', '{"answer":42}', '2026-12-17', '2026-12-17')"""
+    )
+    db.execute(
+        """INSERT INTO workforce_queue
+           (task_id, worker_id, task_json, status, attempt_count, max_attempts, lease_owner,
+            lease_expires_at, created_at, updated_at)
+           VALUES ('saved-before-crash', 'research', '{}', 'running', 3, 3, 'dead-runner',
+                   '2026-12-17T00:05:00Z', '2026-12-17', '2026-12-17')"""
+    )
+    db.execute(
+        """UPDATE workforce_queue SET status=CASE
+             WHEN EXISTS (SELECT 1 FROM worker_task_profiles p
+               WHERE p.task_id=workforce_queue.task_id AND p.worker_id=workforce_queue.worker_id
+                 AND p.status IN ('completed','needs_review','rejected')) THEN 'queued'
+             WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
+           lease_owner=NULL, lease_expires_at=NULL, updated_at='2026-12-17T00:07:00Z'
+           WHERE task_id='saved-before-crash' AND status='running'
+             AND lease_expires_at <= '2026-12-17T00:07:00Z'"""
+    )
+    assert db.execute("SELECT status FROM workforce_queue WHERE task_id='saved-before-crash'").fetchone()[0] == "queued"
+    assert db.execute("SELECT status FROM worker_task_profiles WHERE task_id='saved-before-crash'").fetchone()[0] == "completed"
+    assert db.execute("SELECT result_json FROM worker_task_profiles WHERE task_id='saved-before-crash'").fetchone()[0] == '{"answer":42}'
+
+    # Repeated crashes with no saved result consume only the bounded attempt budget.
+    db.execute(
+        """INSERT INTO worker_task_profiles
+           (task_id, worker_id, status, task_json, created_at, updated_at)
+           VALUES ('restart-exhausted', 'research', 'running', '{}', '2026-12-17', '2026-12-17')"""
+    )
+    db.execute(
+        """INSERT INTO workforce_queue
+           (task_id, worker_id, task_json, status, attempt_count, max_attempts, lease_owner,
+            lease_expires_at, created_at, updated_at)
+           VALUES ('restart-exhausted', 'research', '{}', 'running', 3, 3, 'dead-runner',
+                   '2026-12-17T00:05:00Z', '2026-12-17', '2026-12-17')"""
+    )
+    db.execute(
+        """UPDATE workforce_queue SET status=CASE
+             WHEN EXISTS (SELECT 1 FROM worker_task_profiles p
+               WHERE p.task_id=workforce_queue.task_id AND p.worker_id=workforce_queue.worker_id
+                 AND p.status IN ('completed','needs_review','rejected')) THEN 'queued'
+             WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
+           lease_owner=NULL, lease_expires_at=NULL, updated_at='2026-12-17T00:08:00Z'
+           WHERE task_id='restart-exhausted' AND status='running'
+             AND lease_expires_at <= '2026-12-17T00:08:00Z'"""
+    )
+    db.execute(
+        """UPDATE worker_task_profiles SET status=(
+             SELECT status FROM workforce_queue WHERE task_id=worker_task_profiles.task_id
+               AND worker_id=worker_task_profiles.worker_id)
+           WHERE task_id='restart-exhausted'"""
+    )
+    assert db.execute("SELECT status FROM workforce_queue WHERE task_id='restart-exhausted'").fetchone()[0] == "failed"
+    assert db.execute("SELECT status FROM worker_task_profiles WHERE task_id='restart-exhausted'").fetchone()[0] == "failed"
+
     db.close()
     print("PASS: migrations 0003/0004/0005 are additive, re-runnable, and satisfy SQLite constraints")
 
