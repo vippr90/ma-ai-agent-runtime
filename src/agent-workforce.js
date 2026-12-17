@@ -23,7 +23,7 @@ export class AgentWorkforce {
     this.requireReview = requireReview;
   }
 
-  register({ name, role, execute, maxConcurrent = 1, provider = null, model = null }) {
+  async register({ name, role, execute, maxConcurrent = 1, provider = null, model = null }) {
     if (typeof name !== "string" || !name.trim()) throw new TypeError("worker name is required");
     if (typeof role !== "string" || !role.trim()) throw new TypeError("worker role is required");
     if (typeof execute !== "function") throw new TypeError("worker execute must be a function");
@@ -31,17 +31,17 @@ export class AgentWorkforce {
       throw new TypeError("worker maxConcurrent must be a positive integer");
     }
     if (this.#workers.has(name)) throw new TypeError(`Worker already registered: ${name}`);
-    const profile = this.store.ensureWorker({ worker: name, role, provider, model });
+    const profile = await this.store.ensureWorker({ worker: name, role, provider, model });
     this.#workers.set(name, Object.freeze({ name, role, execute, maxConcurrent, provider, model }));
     this.#active.set(name, 0);
     return profile;
   }
 
-  list() {
-    return [...this.#workers.values()].map(({ name, role, maxConcurrent, provider, model }) => ({
+  async list() {
+    return Promise.all([...this.#workers.values()].map(async ({ name, role, maxConcurrent, provider, model }) => ({
       name, role, maxConcurrent, provider, model, active: this.#active.get(name),
-      profile: this.store.getWorkerProfile?.(name) ?? null
-    }));
+      profile: await this.store.getWorkerProfile?.(name) ?? null
+    })));
   }
 
   async delegate({ worker, taskId, task, signal } = {}) {
@@ -58,13 +58,13 @@ export class AgentWorkforce {
     }
 
     // Each specialist sees only its own memory and task history.
-    const memory = this.store.listMemory?.(worker, { limit: 20 }) ?? [];
-    const priorTask = this.store.getTask?.(worker, taskId) ?? null;
+    const memory = await this.store.listMemory?.(worker, { limit: 20 }) ?? [];
+    const priorTask = await this.store.getTask?.(worker, taskId) ?? null;
     if (priorTask) return { status: "duplicate", taskId, worker, reason: "taskId already exists in this worker profile" };
     this.#active.set(worker, this.#active.get(worker) + 1);
     try {
-      this.store.saveTask?.(worker, taskId, { status: "running", task: structuredClone(task), startedAt: new Date().toISOString() });
-      this.store.appendMemory(worker, { type: "task.started", taskId });
+      await this.store.saveTask?.(worker, taskId, { status: "running", task: structuredClone(task), startedAt: new Date().toISOString() });
+      await this.store.appendMemory(worker, { type: "task.started", taskId });
       const result = await specialist.execute(structuredClone(task), {
         taskId, worker: specialist.name, role: specialist.role, signal, memory, priorTask
       });
@@ -88,15 +88,15 @@ export class AgentWorkforce {
       }
 
       const status = review.approved ? "completed" : (review.status === "rejected" ? "rejected" : "needs_review");
-      this.store.saveTask?.(worker, taskId, {
+      await this.store.saveTask?.(worker, taskId, {
         status, result: structuredClone(result), review, completedAt: new Date().toISOString()
       });
-      this.store.appendMemory(worker, { type: "task.result", taskId, status, review });
+      await this.store.appendMemory(worker, { type: "task.result", taskId, status, review });
       return { status, taskId, worker, result, review };
     } catch (error) {
       const failure = { name: error?.name ?? "Error", message: error?.message ?? String(error) };
-      this.store.saveTask?.(worker, taskId, { status: "failed", error: failure, completedAt: new Date().toISOString() });
-      this.store.appendMemory(worker, { type: "task.failed", taskId, error: failure });
+      await this.store.saveTask?.(worker, taskId, { status: "failed", error: failure, completedAt: new Date().toISOString() });
+      await this.store.appendMemory(worker, { type: "task.failed", taskId, error: failure });
       return { status: "failed", taskId, worker, error: failure };
     } finally {
       this.#active.set(worker, this.#active.get(worker) - 1);
