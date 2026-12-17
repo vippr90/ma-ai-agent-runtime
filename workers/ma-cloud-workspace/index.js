@@ -150,6 +150,22 @@ async function handleApi(request, env) {
     }
   }
 
+  const cancelTaskMatch = path.match(/^\\/api\\/workforce\\/tasks\\/([A-Za-z0-9._:-]{1,128})\\/cancel$/);
+  if (cancelTaskMatch && request.method === "POST") {
+    if (env.MA_WORKFORCE_ENABLED !== "true") return json({ error: "Workforce is not enabled" }, 503);
+    const queue = new D1TaskQueue(env.DB);
+    const outcome = await queue.cancel(cancelTaskMatch[1]);
+    if (!outcome.task) return json({ error: "Task not found" }, 404);
+    if (outcome.cancelled) {
+      await recordEvent(env, "workforce.task.cancelled", JSON.stringify({ taskId: cancelTaskMatch[1] }));
+      return json({ task: { taskId: outcome.task.taskId, status: outcome.task.status } });
+    }
+    return json({
+      error: "Task is already terminal or has a durable completed result",
+      task: { taskId: outcome.task.taskId, status: outcome.task.status }
+    }, 409);
+  }
+
   if (path === "/api/workforce/tasks" && request.method === "GET") {
     if (env.MA_WORKFORCE_ENABLED !== "true") return json({ error: "Workforce is not enabled" }, 503);
     const queue = new D1TaskQueue(env.DB);
