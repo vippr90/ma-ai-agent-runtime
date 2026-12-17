@@ -7,6 +7,11 @@ const required = (value, label) => {
   return value.trim();
 };
 const isoNow = () => new Date().toISOString();
+const canonicalJson = (value) => {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
+};
 const decode = (row) => row ? ({
   taskId: row.task_id, worker: row.worker_id, task: JSON.parse(row.task_json), result: row.result_json ? JSON.parse(row.result_json) : null,
   status: row.status, priority: row.priority, attempts: row.attempt_count,
@@ -33,11 +38,34 @@ export class D1TaskQueue {
     }
     if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10) throw new TypeError("maxAttempts must be 1-10");
     if (!Number.isInteger(priority)) throw new TypeError("priority must be an integer");
+    const existing = await this.get(taskId);
+    if (existing) {
+      if (existing.worker === worker && canonicalJson(existing.task) === canonicalJson(task)) {
+        return { ...existing, idempotentReplay: true };
+      }
+      const conflict = new TypeError("Task ID already exists with a different worker or payload");
+      conflict.code = "IDEMPOTENCY_CONFLICT";
+      throw conflict;
+    }
     const timestamp = isoNow();
-    await this.db.prepare(`INSERT INTO workforce_queue
-      (task_id, worker_id, task_json, status, priority, attempt_count, max_attempts, created_at, updated_at)
-      VALUES (?, ?, ?, 'queued', ?, 0, ?, ?, ?)`)
-      .bind(taskId, worker, taskJson, priority, maxAttempts, timestamp, timestamp).run();
+    try {
+      await this.db.prepare(`INSERT INTO workforce_queue
+        (task_id, worker_id, task_json, status, priority, attempt_count, max_attempts, created_at, updated_at)
+        VALUES (?, ?, ?, 'queued', ?, 0, ?, ?, ?)`)
+        .bind(taskId, worker, taskJson, priority, maxAttempts, timestamp, timestamp).run();
+    } catch (error) {
+      // Resolve the unique-ID race: a concurrent identical request is a replay, not a second task.
+      const raced = await this.get(taskId);
+      if (raced && raced.worker === worker && canonicalJson(raced.task) === canonicalJson(task)) {
+        return { ...raced, idempotentReplay: true };
+      }
+      if (raced) {
+        const conflict = new TypeError("Task ID already exists with a different worker or payload");
+        conflict.code = "IDEMPOTENCY_CONFLICT";
+        throw conflict;
+      }
+      throw error;
+    }
     return this.get(taskId);
   }
 
