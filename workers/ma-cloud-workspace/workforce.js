@@ -60,7 +60,7 @@ export async function createCloudWorkforce(env) {
   return { store, queue, workforce };
 }
 
-export function normalizeWorkforceTask(body) {
+export function normalizeWorkforceTask(body, idempotencyHeader = "") {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { error: "Request body must be a JSON object" };
   }
@@ -71,5 +71,9 @@ export function normalizeWorkforceTask(body) {
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
   if (!prompt) return { error: "prompt is required" };
   if (prompt.length > 20000) return { error: "prompt exceeds 20000 characters" };
-  return { value: { worker, task: { prompt } } };
+  const rawKey = idempotencyHeader || body.idempotency_key || "";
+  if (typeof rawKey !== "string" || rawKey.length > 128 || (rawKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(rawKey))) {
+    return { error: "idempotency_key must be 8-128 safe characters" };
+  }
+  return { value: { worker, task: { prompt }, idempotencyKey: rawKey || null } };
 }
