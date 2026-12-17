@@ -106,3 +106,11 @@ test("queue rejects duplicate IDs and enforces capacity", () => {
   assert.throws(() => queue.enqueue({ taskId: "q-1", worker: "clerk", task: {} }), /Duplicate/);
   assert.throws(() => queue.enqueue({ taskId: "q-2", worker: "clerk", task: {} }), /capacity/);
 });
+
+test("JSON reviewer adapter fails closed on malformed model output", async () => {
+  const { createJsonReviewAdapter } = await import("../src/review-adapter.js");
+  const malformed = createJsonReviewAdapter({ execute: async () => ({ content: "probably fine" }) });
+  assert.equal((await malformed({ task: {}, result: {} })).approved, false);
+  const valid = createJsonReviewAdapter({ execute: async () => ({ content: JSON.stringify({ approved: true, notes: "Evidence matches" }) }) });
+  assert.deepEqual(await valid({ task: {}, result: {} }), { approved: true, notes: "Evidence matches" });
+});
