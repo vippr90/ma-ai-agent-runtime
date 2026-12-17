@@ -1,6 +1,8 @@
 import { AgentWorkforce } from "../../src/agent-workforce.js";
 import { D1AgentStore } from "../../src/d1-agent-store.js";
 import { D1TaskQueue } from "../../src/d1-task-queue.js";
+import { CloudSkillRegistry } from "ma-ai-skill-registry/cloud";
+import { R2SkillStorage } from "ma-ai-skill-registry/r2-storage";
 import { createGroqChatAdapter } from "../../src/groq-adapter.js";
 import { createJsonReviewAdapter } from "../../src/review-adapter.js";
 
@@ -25,10 +27,24 @@ const ROLES = [
   }
 ];
 
+async function buildSkillContext(registry, ids) {
+  if (!Array.isArray(ids) || ids.length === 0) return "";
+  if (!registry) throw new Error("Skill Registry storage is unavailable; refusing to run a task with Skills");
+  const loaded = await Promise.all(ids.map(id => registry.loadEnabled(id, { maxEntryBytes: 8192 })));
+  const context = loaded.map(skill =>
+    `--- SKILL ${skill.id} v${skill.version} (SHA-256 ${skill.digest}; evaluation: ${skill.evaluation}) ---\n${skill.content}`
+  ).join("\n\n");
+  if (context.length > 16000) throw new Error("Combined Skill context exceeds the runtime limit");
+  return context;
+}
+
 export async function createCloudWorkforce(env) {
   if (!env?.DB || !env.GROQ_API_KEY) throw new TypeError("D1 binding and Groq API secret are required");
   const store = new D1AgentStore(env.DB);
   const queue = new D1TaskQueue(env.DB);
+  const skillRegistry = env.MA_SKILL_REGISTRY_ENABLED === "true" && env.SKILLS
+    ? new CloudSkillRegistry(new R2SkillStorage(env.SKILLS))
+    : null;
   const defaultModel = "openai/gpt-oss-20b";
   const checkerModel = env.MA_CHECKER_MODEL || defaultModel;
   const checkerExecute = createGroqChatAdapter({
@@ -44,17 +60,21 @@ export async function createCloudWorkforce(env) {
 
   for (const role of ROLES) {
     const model = env[role.modelKey] || defaultModel;
+    const execute = createGroqChatAdapter({
+      apiKey: env.GROQ_API_KEY,
+      model,
+      systemPrompt: role.systemPrompt
+    });
     await workforce.register({
       name: role.name,
       role: role.role,
       provider: "groq",
       model,
       maxConcurrent: 1,
-      execute: createGroqChatAdapter({
-        apiKey: env.GROQ_API_KEY,
-        model,
-        systemPrompt: role.systemPrompt
-      })
+      execute: async (task, context) => {
+        const skillContext = await buildSkillContext(skillRegistry, task?.skillIds);
+        return execute({ ...task, skillContext }, context);
+      }
     });
   }
   return { store, queue, workforce };
@@ -71,9 +91,15 @@ export function normalizeWorkforceTask(body, idempotencyHeader = "") {
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
   if (!prompt) return { error: "prompt is required" };
   if (prompt.length > 20000) return { error: "prompt exceeds 20000 characters" };
+  const skillIds = body.skillIds === undefined ? [] : body.skillIds;
+  if (!Array.isArray(skillIds) || skillIds.length > 5 ||
+      skillIds.some(id => typeof id !== "string" || !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(id)) ||
+      new Set(skillIds).size !== skillIds.length) {
+    return { error: "skillIds must contain at most five unique valid Skill IDs" };
+  }
   const rawKey = idempotencyHeader || body.idempotency_key || "";
   if (typeof rawKey !== "string" || rawKey.length > 128 || (rawKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(rawKey))) {
     return { error: "idempotency_key must be 8-128 safe characters" };
   }
-  return { value: { worker, task: { prompt }, idempotencyKey: rawKey || null } };
+  return { value: { worker, task: { prompt, skillIds }, idempotencyKey: rawKey || null } };
 }
