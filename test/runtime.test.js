@@ -73,7 +73,7 @@ test("duplicate tool names are rejected", () => {
 test("pending task can be cancelled and cannot later be resumed", async () => {
   const runtime = new AgentRuntime({ tools: makeTools(), policy: new PolicyEngine({ mode: "confirm" }) });
   await runtime.run({ taskId: "t-cancel", steps: [{ tool: "add" }] });
-  assert.equal(runtime.cancel("t-cancel"), true);
-  assert.equal(runtime.cancel("t-cancel"), false);
+  assert.equal(await runtime.cancel("t-cancel"), true);
+  assert.equal(await runtime.cancel("t-cancel"), false);
   await assert.rejects(() => runtime.resume("t-cancel", { taskId: "t-cancel", toolName: "add", approved: true }), /No task is awaiting approval/);
 });
