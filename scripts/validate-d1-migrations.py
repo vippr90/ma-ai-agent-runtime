@@ -163,6 +163,9 @@ def main() -> None:
     assert db.execute(claim_sql).fetchone()[0] == "claim-once"
     assert db.execute(claim_sql).fetchone() is None, "A queued task was claimed twice"
 
+    # Commit the fixture first so the injected failure rolls back only the transaction under test.
+    db.commit()
+
     # Completion and profile synchronization must commit or roll back together.
     try:
         with db:
