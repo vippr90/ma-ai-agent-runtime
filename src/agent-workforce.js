@@ -85,7 +85,7 @@ export class AgentWorkforce {
         try {
           const verdict = await this.reviewer({
             task: structuredClone(task), result: structuredClone(result),
-            taskId, worker: specialist.name, role: specialist.role
+            taskId, worker: specialist.name, role: specialist.role, signal
           });
           review = {
             status: verdict?.approved === true ? "approved" : "rejected",
@@ -93,9 +93,11 @@ export class AgentWorkforce {
             notes: typeof verdict?.notes === "string" ? verdict.notes.slice(0, 2000) : ""
           };
         } catch (error) {
+          if (signal?.aborted) throw error;
           review = { status: "error", approved: false, notes: String(error?.message ?? error).slice(0, 500) };
         }
       }
+      if (signal?.aborted) throw new DOMException("Task aborted", "AbortError");
 
       const status = review.approved ? "completed" : (review.status === "rejected" ? "rejected" : "needs_review");
       await this.store.saveTask?.(worker, taskId, {
@@ -105,8 +107,11 @@ export class AgentWorkforce {
       return { status, taskId, worker, result, review };
     } catch (error) {
       const failure = { name: error?.name ?? "Error", message: error?.message ?? String(error) };
-      await this.store.saveTask?.(worker, taskId, { status: "failed", error: failure, completedAt: new Date().toISOString() });
-      await this.store.appendMemory(worker, { type: "task.failed", taskId, error: failure });
+      // A lost lease is not a task failure: leave the durable profile recoverable.
+      if (!signal?.aborted) {
+        await this.store.saveTask?.(worker, taskId, { status: "failed", error: failure, completedAt: new Date().toISOString() });
+        await this.store.appendMemory(worker, { type: "task.failed", taskId, error: failure });
+      }
       return { status: "failed", taskId, worker, error: failure };
     } finally {
       this.#active.set(worker, this.#active.get(worker) - 1);
