@@ -65,11 +65,12 @@ export class D1TaskQueue {
     return this.get(taskId);
   }
 
-  async leaseNext({ owner, leaseMs = 60000 } = {}) {
+  async leaseNext({ owner, leaseMs = 60000, recoverExpiredBeforeClaim = true } = {}) {
     owner = required(owner, "lease owner");
+    if (typeof recoverExpiredBeforeClaim !== "boolean") throw new TypeError("recoverExpiredBeforeClaim must be a boolean");
     if (owner.length > 128) throw new TypeError("lease owner exceeds configured identifier length");
     if (!Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 3600000) throw new TypeError("leaseMs must be between 1000 and 3600000");
-    await this.recoverExpired();
+    if (recoverExpiredBeforeClaim) await this.recoverExpired();
     const timestamp = isoNow();
     const expiry = new Date(Date.now() + leaseMs).toISOString();
     const row = await this.db.prepare(`UPDATE workforce_queue
