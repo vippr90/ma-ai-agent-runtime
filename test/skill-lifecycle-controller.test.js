@@ -20,7 +20,8 @@ function fixture(overrides = {}) {
     isBlocked: async () => false,
     quarantine: async id => ({ skillId: id, status: "quarantined" }),
     revoke: async id => ({ skillId: id, status: "revoked" }),
-    clearAfterReview: async id => ({ skillId: id, status: "active" }),
+    get: async id => ({ skillId: id, status: "quarantined", revision: 1 }),
+    clearAfterReview: async (id, options) => ({ skillId: id, status: "active", revision: options.expectedRevision + 1 }),
     ...overrides.securityStore
   };
   const monitor = {
@@ -171,5 +172,40 @@ test("enable refuses an unavailable or malformed security-state response", async
   await assert.rejects(
     controller.enable("ma.demo", { trust: true, expectedDigest: digest }),
     /security state is unavailable/
+  );
+});
+
+
+test("restore cannot clear a newer revoke that races with human review", async () => {
+  let revision = 4;
+  let releaseVerify;
+  const verifyGate = new Promise(resolve => { releaseVerify = resolve; });
+  const { controller } = fixture({
+    securityStore: {
+      get: async id => ({ skillId: id, status: "quarantined", revision }),
+      revoke: async id => { revision += 1; return { skillId: id, status: "revoked", revision }; },
+      clearAfterReview: async (id, { expectedRevision }) => {
+        if (revision !== expectedRevision) throw new Error("Security state changed during review");
+        revision += 1;
+        return { skillId: id, status: "active", revision };
+      }
+    },
+    registry: { verify: async () => { await verifyGate; return { valid: true, actual: digest }; } }
+  });
+  const restoring = controller.restoreAfterReview("ma.demo", { reviewed: true });
+  await Promise.resolve();
+  await controller.revoke("ma.demo", "Concurrent security incident");
+  releaseVerify();
+  await assert.rejects(restoring, /Security state changed during review/);
+  assert.equal(revision, 5);
+});
+
+test("restore requires a versioned blocked state before beginning review", async () => {
+  const { controller } = fixture({
+    securityStore: { get: async id => ({ skillId: id, status: "active", revision: 2 }) }
+  });
+  await assert.rejects(
+    controller.restoreAfterReview("ma.demo", { reviewed: true }),
+    /not in a valid blocked state/
   );
 });
