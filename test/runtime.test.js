@@ -215,7 +215,7 @@ test("open policy skips approval-only input hashing", async () => {
   });
   assert.equal(result.status, "completed");
   const policyEvent = result.audit.find(event => event.type === "policy.evaluated");
-  assert.equal(Object.hasOwn(policyEvent, "inputDigest"), false);
+  assert.equal(policyEvent.inputDigest, undefined);
 });
 
 test("approval policies continue to bind exact input digests", async () => {
