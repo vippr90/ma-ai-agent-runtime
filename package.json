@@ -23,6 +23,6 @@
     "policy"
   ],
   "dependencies": {
-    "ma-ai-skill-registry": "github:vippr90/ma-ai-skill-registry#50f34c709f9445851edafbd75a738ecedba9cf1c"
+    "ma-ai-skill-registry": "github:vippr90/ma-ai-skill-registry#529364f54b732afc71e74f19a288d93030c343b3"
   }
 }
