@@ -468,3 +468,36 @@ test("AgentRuntime passes its fixed Worker role to the Skill authorizer", async 
   assert.equal(result.status, "completed");
   assert.equal(received, "research");
 });
+
+
+test("D1 Skill security store persists quarantine and denies future use", async () => {
+  const statements = [];
+  let state = null;
+  const db = {
+    prepare(sql) {
+      const statement = {
+        sql, values: [],
+        bind(...values) { this.values = values; return this; },
+        run: async () => {
+          statements.push({ sql, values: this.values });
+          if (/INSERT INTO skill_security_state/.test(sql)) {
+            state = { skill_id: this.values[0], status: this.values[1] ?? "quarantined" };
+          }
+          return { meta: { changes: 1 } };
+        },
+        first: async () => state
+      };
+      return statement;
+    }
+  };
+  const { D1SkillSecurityStore } = await import("../src/d1-skill-security-store.js");
+  const store = new D1SkillSecurityStore(db);
+  assert.equal(await store.isBlocked("ma.skill"), false);
+  await store.quarantine("ma.skill", "Repeated policy violations");
+  assert.equal(await store.isBlocked("ma.skill"), true);
+  assert.match(statements[0].sql, /ON CONFLICT\(skill_id\) DO UPDATE/);
+  await store.recordEvent({ skillId: "ma.skill", worker: "research", severity: "critical", reason: "digest mismatch" });
+  assert.match(statements[1].sql, /INSERT INTO skill_security_events/);
+  assert.throws(() => store.clearAfterReview("ma.skill"), /Explicit security review/);
+  assert.equal((await store.clearAfterReview("ma.skill", { reviewed: true })).status, "active");
+});
