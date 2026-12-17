@@ -33,11 +33,7 @@ The intended cloud data path is:
 4. New Skills remain disabled. Explicit trust, digest equality, and static review are required before enabling.
 5. Runtime tool registration must consume only reviewed, enabled Skills through a separate capability allowlist. This repository does not execute Skill code or treat a clean static scan as a safety guarantee.
 
-The cloud Registry package is not yet imported into the Worker bundle. The two repositories
-do not currently share a published package or workspace dependency, and adding an
-unverified remote dependency would make builds less reproducible. The adapter is therefore
-implemented and tested independently; the Worker integration point is deliberately held
-until the package can be bundled reproducibly.
+The canonical Worker now imports the cloud-safe package subpaths from the Skill Registry repository, pinned to an immutable Git commit. CI installs that exact revision before running the Worker tests. The Worker exposes authenticated routes: `GET/POST /api/skills` and `POST /api/skills/{id}/enable|disable`. The routes require both `MA_SKILL_REGISTRY_ENABLED=true` and an existing R2 binding named `SKILLS`; otherwise they fail closed. The R2 binding is intentionally absent from Wrangler configuration until account eligibility and billing are verified.
 
 ## Deployment and billing gates
 
