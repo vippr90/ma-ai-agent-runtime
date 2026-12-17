@@ -101,6 +101,29 @@ test("the same task cannot execute concurrently under one task ID", async () => 
   assert.equal(completed.results.length, 1);
 });
 
+test("an approval cannot be resumed or cancelled concurrently", async () => {
+  let release;
+  let enteredResolve;
+  const gate = new Promise(resolve => { release = resolve; });
+  const entered = new Promise(resolve => { enteredResolve = resolve; });
+  const runtime = new AgentRuntime({
+    tools: makeTools(),
+    policy: new PolicyEngine({ mode: "confirm" }),
+    verifyApproval: async () => { enteredResolve(); await gate; return true; }
+  });
+  const pending = await runtime.run({ taskId: "t-resume-race", steps: [{ tool: "add", input: { a: 4, b: 5 } }] });
+  const firstResume = runtime.resume("t-resume-race", approvalFor(pending));
+  await entered;
+  await assert.rejects(
+    () => runtime.resume("t-resume-race", approvalFor(pending)),
+    /already active/
+  );
+  assert.equal(runtime.cancel("t-resume-race"), false);
+  release();
+  const completed = await firstResume;
+  assert.equal(completed.status, "completed");
+});
+
 test("pending task can be cancelled and cannot later be resumed", async () => {
   const runtime = new AgentRuntime({ tools: makeTools(), policy: new PolicyEngine({ mode: "confirm" }) });
   await runtime.run({ taskId: "t-cancel", steps: [{ tool: "add" }] });
