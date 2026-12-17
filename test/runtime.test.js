@@ -278,7 +278,8 @@ test("workforce delegates to a named specialist and returns its result", async (
   });
   assert.deepEqual(result, {
     status: "completed", taskId: "wf-1", worker: "research",
-    result: { query: "MA Core", worker: "research" }
+    result: { query: "MA Core", worker: "research" },
+    review: { status: "approved", approved: true, notes: "" }
   });
 });
 
