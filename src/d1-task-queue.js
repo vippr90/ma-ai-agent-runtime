@@ -199,14 +199,21 @@ export class D1TaskQueue {
   async recoverExpired() {
     const timestamp = isoNow();
     const results = await this.db.batch([
+      // If the specialist already durably saved an accepted/reviewable result,
+      // re-queue only for runner reconciliation; never spend another model run.
       this.db.prepare(`UPDATE workforce_queue
-        SET status=CASE WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
+        SET status=CASE
+          WHEN EXISTS (SELECT 1 FROM worker_task_profiles p
+            WHERE p.task_id=workforce_queue.task_id AND p.worker_id=workforce_queue.worker_id
+              AND p.status IN ('completed','needs_review','rejected')) THEN 'queued'
+          WHEN attempt_count < max_attempts THEN 'queued' ELSE 'failed' END,
         lease_owner=NULL, lease_expires_at=NULL, updated_at=?
         WHERE status='running' AND lease_expires_at <= ?`).bind(timestamp, timestamp),
-      this.db.prepare(`UPDATE worker_task_profiles SET status=(
-          SELECT status FROM workforce_queue WHERE workforce_queue.task_id=worker_task_profiles.task_id
-          AND workforce_queue.worker_id=worker_task_profiles.worker_id
-        ), updated_at=?
+      // Preserve durable terminal worker results so D1WorkforceRunner can reconcile them.
+      this.db.prepare(`UPDATE worker_task_profiles SET status=CASE
+          WHEN status IN ('completed','needs_review','rejected') THEN status
+          ELSE (SELECT status FROM workforce_queue WHERE workforce_queue.task_id=worker_task_profiles.task_id
+            AND workforce_queue.worker_id=worker_task_profiles.worker_id) END, updated_at=?
         WHERE EXISTS (SELECT 1 FROM workforce_queue
           WHERE workforce_queue.task_id=worker_task_profiles.task_id
             AND workforce_queue.worker_id=worker_task_profiles.worker_id
