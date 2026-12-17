@@ -40,7 +40,7 @@ export class D1TaskQueue {
     if (!Number.isInteger(priority)) throw new TypeError("priority must be an integer");
     const existing = await this.get(taskId);
     if (existing) {
-      if (existing.worker === worker && canonicalJson(existing.task) === canonicalJson(JSON.parse(taskJson))) {
+      if (existing.worker === worker && existing.maxAttempts === maxAttempts && existing.priority === priority && canonicalJson(existing.task) === canonicalJson(JSON.parse(taskJson))) {
         return { ...existing, idempotentReplay: true };
       }
       const conflict = new TypeError("Task ID already exists with a different worker or payload");
@@ -56,7 +56,7 @@ export class D1TaskQueue {
     } catch (error) {
       // Resolve the unique-ID race: a concurrent identical request is a replay, not a second task.
       const raced = await this.get(taskId);
-      if (raced && raced.worker === worker && canonicalJson(raced.task) === canonicalJson(task)) {
+      if (raced && raced.worker === worker && raced.maxAttempts === maxAttempts && raced.priority === priority && canonicalJson(raced.task) === canonicalJson(JSON.parse(taskJson))) {
         return { ...raced, idempotentReplay: true };
       }
       if (raced) {
