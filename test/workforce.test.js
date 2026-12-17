@@ -520,3 +520,76 @@ test("durable runner reconciles saved completion after multiple process restarts
   assert.equal(specialistRuns, 1, "saved work must not execute a second time");
   assert.equal(queueStatus, "completed");
 });
+
+
+test("durable runner renews a long-running lease and passes an abort signal", async () => {
+  let heartbeats = 0;
+  let receivedSignal;
+  let completeCalls = 0;
+  const queue = {
+    leaseNext: async () => ({ taskId: "lease-renew", worker: "research", task: {}, attempts: 1 }),
+    heartbeat: async () => { heartbeats += 1; },
+    complete: async () => { completeCalls += 1; },
+    fail: async () => ({ status: "failed" })
+  };
+  const { D1WorkforceRunner } = await import("../src/d1-workforce-runner.js");
+  const runner = new D1WorkforceRunner({
+    queue, owner: "renew-runner", leaseMs: 3000, heartbeatIntervalMs: 5,
+    workforce: { delegate: async ({ signal }) => {
+      receivedSignal = signal;
+      await new Promise((resolve) => setTimeout(resolve, 35));
+      return { status: "completed", result: "ok" };
+    } }
+  });
+  const result = await runner.runOne();
+  assert.equal(result.status, "completed");
+  assert.ok(heartbeats >= 1);
+  assert.ok(receivedSignal instanceof AbortSignal);
+  assert.equal(receivedSignal.aborted, false);
+  assert.equal(completeCalls, 1);
+});
+
+test("durable runner aborts work and does not finalize after lease renewal fails", async () => {
+  let aborted = false;
+  let finalized = false;
+  let failed = false;
+  const queue = {
+    leaseNext: async () => ({ taskId: "lease-lost", worker: "research", task: {}, attempts: 1 }),
+    heartbeat: async () => { throw new Error("temporary D1 connection loss"); },
+    complete: async () => { finalized = true; },
+    fail: async () => { failed = true; return { status: "queued" }; }
+  };
+  const { D1WorkforceRunner } = await import("../src/d1-workforce-runner.js");
+  const runner = new D1WorkforceRunner({
+    queue, owner: "stale-runner", leaseMs: 3000, heartbeatIntervalMs: 5,
+    workforce: { delegate: async ({ signal }) => {
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      aborted = signal.aborted;
+      return { status: "failed", error: { message: "aborted" } };
+    } }
+  });
+  const result = await runner.runOne();
+  assert.equal(result.status, "lease_lost");
+  assert.equal(aborted, true);
+  assert.equal(finalized, false);
+  assert.equal(failed, false, "a runner without a valid lease must not change queue state");
+});
+
+test("aborted worker leaves its task profile recoverable instead of marking it failed", async () => {
+  const store = new InMemoryAgentStore();
+  const workforce = new AgentWorkforce({ store, reviewer: async () => ({ approved: true }) });
+  await workforce.register({
+    name: "research", role: "Research",
+    execute: async (_task, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    })
+  });
+  const controller = new AbortController();
+  const pending = workforce.delegate({ worker: "research", taskId: "abort-recover", task: {}, signal: controller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  controller.abort();
+  const outcome = await pending;
+  assert.equal(outcome.status, "failed");
+  assert.equal(store.getTask("research", "abort-recover").status, "running");
+  assert.equal(store.listMemory("research").some((entry) => entry.type === "task.failed"), false);
+});
