@@ -82,8 +82,10 @@ export class D1TaskQueue {
     const results = await this.db.batch([
       this.db.prepare(`UPDATE workforce_queue SET status='completed', result_json=?,
         last_error_json=NULL, lease_owner=NULL, lease_expires_at=NULL, updated_at=?
-        WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
-        .bind(resultJson, timestamp, id, leaseOwner, timestamp),
+        WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?
+          AND EXISTS (SELECT 1 FROM worker_task_profiles
+            WHERE task_id=? AND worker_id=workforce_queue.worker_id)`)
+        .bind(resultJson, timestamp, id, leaseOwner, timestamp, id),
       this.db.prepare(`UPDATE worker_task_profiles SET result_json=?, status='completed', updated_at=?
         WHERE task_id=? AND worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?)
           AND EXISTS (SELECT 1 FROM workforce_queue
@@ -108,8 +110,10 @@ export class D1TaskQueue {
     const results = await this.db.batch([
       this.db.prepare(`UPDATE workforce_queue SET status='needs_review', result_json=?,
         lease_owner=NULL, lease_expires_at=NULL, updated_at=?
-        WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
-        .bind(resultJson, timestamp, id, leaseOwner, timestamp),
+        WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?
+          AND EXISTS (SELECT 1 FROM worker_task_profiles
+            WHERE task_id=? AND worker_id=workforce_queue.worker_id)`)
+        .bind(resultJson, timestamp, id, leaseOwner, timestamp, id),
       this.db.prepare(`UPDATE worker_task_profiles SET status=?, result_json=?, review_json=?, updated_at=?
         WHERE task_id=? AND worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?)
           AND EXISTS (SELECT 1 FROM workforce_queue
