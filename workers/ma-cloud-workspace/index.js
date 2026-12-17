@@ -142,12 +142,13 @@ async function handleApi(request, env) {
 
   if (path === "/api/workforce/tasks" && request.method === "POST") {
     if (env.MA_WORKFORCE_ENABLED !== "true") return json({ error: "Workforce is not enabled" }, 503);
-    if (!env.GROQ_API_KEY) return json({ error: "Model provider secret is not configured" }, 503);
     const parsed = await readJsonLimited(request);
     if (parsed.error) return json({ error: parsed.error }, parsed.status);
     const normalized = normalizeWorkforceTask(parsed.body, request.headers.get("idempotency-key") || "");
     if (normalized.error) return json({ error: normalized.error }, 400);
-    const { queue } = await createCloudWorkforce(env);
+    // Enqueueing is storage-only; do not initialize model adapters or write worker profiles here.
+    // The scheduled runner registers specialists when it is ready to process queued work.
+    const queue = new D1TaskQueue(env.DB);
     const taskId = normalized.value.idempotencyKey
       ? await idempotentTaskId(normalized.value.idempotencyKey)
       : uuid();
@@ -247,8 +248,13 @@ export default {
         return;
       }
       const { queue, workforce } = await createCloudWorkforce(env);
+      // One expiry sweep is enough for this batch; avoid repeating two D1 updates per runner.
+      await queue.recoverExpired();
       const runners = Array.from({ length: 3 }, () =>
-        new D1WorkforceRunner({ queue, workforce, owner: uuid(), leaseMs: 240000 })
+        new D1WorkforceRunner({
+          queue, workforce, owner: uuid(), leaseMs: 240000,
+          recoverExpiredBeforeClaim: false
+        })
       );
       const results = await Promise.all(runners.map((runner) => runner.runOne()));
       await recordEvent(env, "workforce.batch", JSON.stringify(results.map((result) => ({
