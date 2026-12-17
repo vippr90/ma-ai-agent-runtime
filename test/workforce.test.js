@@ -9,7 +9,7 @@ test("worker memory and task profiles are isolated by worker identity", async ()
   const store = new InMemoryAgentStore();
   const workforce = new AgentWorkforce({ store, reviewer: async () => ({ approved: true }) });
   await workforce.register({ name: "research", role: "Research", execute: async (_task, context) => context.memory });
-  workforce.register({ name: "clerk", role: "Clerical", execute: async (_task, context) => context.memory });
+  await workforce.register({ name: "clerk", role: "Clerical", execute: async (_task, context) => context.memory });
   await workforce.delegate({ worker: "research", taskId: "r-1", task: {} });
   const research = store.listMemory("research");
   const clerk = store.listMemory("clerk");
@@ -22,7 +22,7 @@ test("worker memory and task profiles are isolated by worker identity", async ()
 
 test("workforce requires an independent reviewer before accepting a result", async () => {
   const workforce = new AgentWorkforce({ reviewer: async () => ({ approved: false, notes: "Evidence missing" }) });
-  workforce.register({ name: "analyst", role: "Analysis", execute: async () => ({ answer: 42 }) });
+  await workforce.register({ name: "analyst", role: "Analysis", execute: async () => ({ answer: 42 }) });
   const result = await workforce.delegate({ worker: "analyst", taskId: "review-1", task: {} });
   assert.equal(result.status, "rejected");
   assert.equal(result.review.status, "rejected");
@@ -31,7 +31,7 @@ test("workforce requires an independent reviewer before accepting a result", asy
 
 test("missing reviewer verdict or reviewer outage never counts as accepted", async () => {
   const workforce = new AgentWorkforce({ reviewer: async () => { throw new Error("review service down"); } });
-  workforce.register({ name: "writer", role: "Writing", execute: async () => "draft" });
+  await workforce.register({ name: "writer", role: "Writing", execute: async () => "draft" });
   const result = await workforce.delegate({ worker: "writer", taskId: "review-2", task: {} });
   assert.equal(result.status, "needs_review");
   assert.equal(result.review.status, "error");
@@ -41,7 +41,7 @@ test("delegateMany dispatches independent tasks concurrently", async () => {
   let active = 0;
   let peak = 0;
   const workforce = new AgentWorkforce({ maxConcurrent: 3, reviewer: async () => ({ approved: true }) });
-  workforce.register({
+  await workforce.register({
     name: "generalist", role: "General",
     maxConcurrent: 3,
     execute: async (task) => {
@@ -123,7 +123,7 @@ test("independent checker keeps its own memory and task profile", async () => {
     execute: async () => ({ content: JSON.stringify({ approved: true, notes: "Passed" }) })
   });
   const workforce = new AgentWorkforce({ store, reviewer });
-  workforce.register({ name: "research", role: "Research", execute: async () => "finding" });
+  await workforce.register({ name: "research", role: "Research", execute: async () => "finding" });
   await workforce.delegate({ worker: "research", taskId: "shared-1", task: {} });
   assert.equal(store.getWorkerProfile("checker").taskCount, 1);
   assert.equal(store.getTask("checker", "shared-1").status, "approved");
@@ -134,7 +134,7 @@ test("independent checker keeps its own memory and task profile", async () => {
 test("worker profile refuses a reused task ID instead of overwriting its record", async () => {
   const store = new InMemoryAgentStore();
   const workforce = new AgentWorkforce({ store, reviewer: async () => ({ approved: true }) });
-  workforce.register({ name: "clerk", role: "Clerk", execute: async () => "ok" });
+  await workforce.register({ name: "clerk", role: "Clerk", execute: async () => "ok" });
   await workforce.delegate({ worker: "clerk", taskId: "same-id", task: { value: 1 } });
   const duplicate = await workforce.delegate({ worker: "clerk", taskId: "same-id", task: { value: 2 } });
   assert.equal(duplicate.status, "duplicate");
