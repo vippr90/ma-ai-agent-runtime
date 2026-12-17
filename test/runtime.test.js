@@ -232,3 +232,20 @@ test("approval policies continue to bind exact input digests", async () => {
   const result = await runtime.resume("t-approval-hash", approvalFor(pending));
   assert.equal(result.status, "completed");
 });
+
+test("observer failures do not interrupt task execution or erase internal audit", async () => {
+  const runtime = new AgentRuntime({
+    tools: makeTools(),
+    policy: new PolicyEngine({ mode: "open" }),
+    onEvent: () => { throw new Error("observer unavailable"); }
+  });
+  const result = await runtime.run({
+    taskId: "t-observer-failure",
+    steps: [{ tool: "add", input: { a: 6, b: 7 } }]
+  });
+  assert.equal(result.status, "completed");
+  assert.equal(result.results[0].output, 13);
+  assert.ok(result.audit.some(event => event.type === "task.started"));
+  assert.ok(result.audit.some(event => event.type === "tool.completed"));
+  assert.ok(result.audit.some(event => event.type === "task.completed"));
+});
