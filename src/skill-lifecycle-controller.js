@@ -1,0 +1,117 @@
+const ID_RE = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+const DIGEST_RE = /^[a-f0-9]{64}$/;
+
+/**
+ * Single orchestration boundary for Skill trust, integrity, permissions and
+ * security state. The Registry remains the source of package/trust metadata;
+ * the security store remains the durable source of revocation/quarantine.
+ * This controller never executes Skill instructions.
+ */
+export class SkillLifecycleController {
+  constructor({ registry, securityStore, workerPolicy, monitor } = {}) {
+    if (!registry || typeof registry.loadEnabled !== "function" ||
+        typeof registry.enable !== "function" || typeof registry.disable !== "function" ||
+        typeof registry.verify !== "function" || typeof registry.evaluate !== "function") {
+      throw new TypeError("A compatible Cloud Skill Registry is required");
+    }
+    if (!securityStore || typeof securityStore.isBlocked !== "function" ||
+        typeof securityStore.quarantine !== "function" ||
+        typeof securityStore.revoke !== "function" ||
+        typeof securityStore.clearAfterReview !== "function") {
+      throw new TypeError("A persistent Skill security store is required");
+    }
+    if (!workerPolicy || typeof workerPolicy.authorize !== "function") {
+      throw new TypeError("A Worker capability policy is required");
+    }
+    if (!monitor || typeof monitor.recordViolation !== "function" ||
+        typeof monitor.assertActive !== "function") {
+      throw new TypeError("A Skill isolation monitor is required");
+    }
+    this.registry = registry;
+    this.securityStore = securityStore;
+    this.workerPolicy = workerPolicy;
+    this.monitor = monitor;
+  }
+
+  async authorize({ skillId, toolName, workerRole } = {}) {
+    if (!ID_RE.test(String(skillId ?? "")) || !ID_RE.test(String(workerRole ?? "")) ||
+        typeof toolName !== "string") return false;
+    try {
+      if (await this.securityStore.isBlocked(skillId)) return false;
+      await this.monitor.assertActive(skillId);
+      const loaded = await this.registry.loadEnabled(skillId, { maxEntryBytes: 8192 });
+      const authorized = this.workerPolicy.authorize({
+        worker: workerRole,
+        skill: {
+          id: loaded.id, digest: loaded.digest, enabled: loaded.enabled,
+          trusted: loaded.trusted, capabilities: loaded.capabilities
+        },
+        toolName
+      });
+      if (!authorized) {
+        await this.monitor.recordViolation({
+          skillId, worker: workerRole, severity: "policy",
+          reason: "Worker role attempted an ungranted Skill capability or tool"
+        });
+      }
+      return authorized;
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      const critical = /integrity|digest|manifest does not match|tamper|static evaluation/i.test(message);
+      await this.monitor.recordViolation({
+        skillId, worker: workerRole, severity: critical ? "critical" : "policy",
+        reason: message
+      });
+      return false;
+    }
+  }
+
+  async enable(skillId, { trust = false, expectedDigest, acceptFindings = false } = {}) {
+    if (!ID_RE.test(String(skillId ?? ""))) throw new TypeError("valid skillId is required");
+    if (trust !== true) throw new Error("Explicit human trust confirmation is required");
+    if (!DIGEST_RE.test(expectedDigest ?? "")) throw new TypeError("Reviewed SHA-256 expectedDigest is required");
+    if (await this.securityStore.isBlocked(skillId)) {
+      throw new Error("Skill is quarantined or revoked; explicit security review is required first");
+    }
+    const integrity = await this.registry.verify(skillId);
+    if (!integrity.valid || integrity.actual !== expectedDigest) {
+      throw new Error("Skill integrity verification failed; refusing to enable");
+    }
+    return this.registry.enable(skillId, { trust: true, expectedDigest, acceptFindings });
+  }
+
+  async quarantine(skillId, reason = "Security review required") {
+    if (!ID_RE.test(String(skillId ?? ""))) throw new TypeError("valid skillId is required");
+    // Persist the deny state first: failure to disable the catalogue must not
+    // leave a Skill authorized by the runtime.
+    const security = await this.securityStore.quarantine(skillId, reason);
+    let registryDisabled = false;
+    try { await this.registry.disable(skillId); registryDisabled = true; } catch { /* persistent deny state remains authoritative */ }
+    return Object.freeze({ skillId, status: "quarantined", registryDisabled, security });
+  }
+
+  async revoke(skillId, reason = "Manually revoked") {
+    if (!ID_RE.test(String(skillId ?? ""))) throw new TypeError("valid skillId is required");
+    const security = await this.securityStore.revoke(skillId, reason);
+    let registryDisabled = false;
+    try { await this.registry.disable(skillId); registryDisabled = true; } catch { /* persistent deny state remains authoritative */ }
+    return Object.freeze({ skillId, status: "revoked", registryDisabled, security });
+  }
+
+  async restoreAfterReview(skillId, { reviewed = false } = {}) {
+    if (!ID_RE.test(String(skillId ?? "")) || reviewed !== true) {
+      throw new Error("Explicit human security review is required");
+    }
+    const integrity = await this.registry.verify(skillId);
+    if (!integrity.valid) throw new Error("Skill integrity verification failed; restore is blocked");
+    const evaluation = await this.registry.evaluate(skillId);
+    if (evaluation.verdict === "blocked") throw new Error("Static security evaluation blocks restoration");
+    const security = await this.securityStore.clearAfterReview(skillId, { reviewed: true });
+    // Deliberately do not enable or trust the Skill. A separate explicit
+    // enable call with the reviewed digest is still required.
+    return Object.freeze({
+      skillId, status: "restored-disabled", digest: integrity.actual,
+      evaluation: evaluation.verdict, enabled: false, security
+    });
+  }
+}
