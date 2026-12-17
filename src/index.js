@@ -7,3 +7,6 @@ export { InMemoryAgentStore } from "./agent-store.js";
 export { createGroqChatAdapter } from "./groq-adapter.js";
 export { InMemoryTaskQueue } from "./task-queue.js";
 export { createJsonReviewAdapter } from "./review-adapter.js";
+export { D1AgentStore } from "./d1-agent-store.js";
+export { D1TaskQueue } from "./d1-task-queue.js";
+export { D1WorkforceRunner } from "./d1-workforce-runner.js";
