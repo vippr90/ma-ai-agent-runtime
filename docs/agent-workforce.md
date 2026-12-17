@@ -111,3 +111,15 @@ Migration `0005_agent_workforce.sql` now describes durable worker profiles, isol
 - The D1 queue adds persisted lease ownership, bounded attempts, retry and expired-lease recovery. The in-memory queue remains for tests and local same-process use only.
 - Do not expose shell, filesystem, account, payment, or other sensitive tools directly to model output. Sensitive actions must still pass the AgentRuntime PolicyEngine and explicit approval.
 - No cloud deployment, paid API, or billing change is performed by these modules.
+
+
+## Restart and outage recovery checks
+
+The D1 lease recovery path distinguishes an interrupted task from a task whose result was already durably saved:
+- A connection loss before claim leaves the task queued.
+- A process stop after claim leaves a time-limited lease. After expiry, a new runner can reclaim it; the old owner cannot finalize after ownership changes.
+- If a specialist result was saved before the process stopped, recovery preserves the worker's terminal result and requeues the queue row only for reconciliation. The runner reads that saved result and finalizes the queue without calling the specialist again.
+- Repeated crashes without a saved result consume the bounded attempt budget and eventually move the task and worker profile to failed.
+- Queue and worker-profile recovery updates run in one D1 batch.
+
+The CI SQLite fixture now exercises these transitions, including repeated restarts and the result-saved/queue-not-finalized crash window. This is deterministic local SQL validation, not a live Cloudflare D1 outage test; remote D1 restart, networking, and backup/restore checks remain staging gates.
