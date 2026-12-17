@@ -1,20 +1,29 @@
 /**
- * Small, bounded delegation layer for MA's specialist workers.
- * The worker's execute function may call an AI provider adapter, but this
- * package deliberately does not select or pay for a model/provider.
+ * Bounded delegation, worker-scoped memory, and independent hand-off review.
+ * A worker is accepted only after the configured reviewer approves its result.
  */
+import { InMemoryAgentStore } from "./agent-store.js";
+
 export class AgentWorkforce {
   #workers = new Map();
   #active = new Map();
 
-  constructor({ maxConcurrent = 3 } = {}) {
+  constructor({ maxConcurrent = 3, store = new InMemoryAgentStore(), reviewer = null, requireReview = true } = {}) {
     if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) {
       throw new TypeError("maxConcurrent must be a positive integer");
     }
+    if (!store || typeof store.ensureWorker !== "function" || typeof store.appendMemory !== "function") {
+      throw new TypeError("store must implement the agent store contract");
+    }
+    if (reviewer !== null && typeof reviewer !== "function") throw new TypeError("reviewer must be a function");
+    if (requireReview && !reviewer) throw new TypeError("an independent reviewer is required when requireReview is enabled");
     this.maxConcurrent = maxConcurrent;
+    this.store = store;
+    this.reviewer = reviewer;
+    this.requireReview = requireReview;
   }
 
-  register({ name, role, execute, maxConcurrent = 1 }) {
+  register({ name, role, execute, maxConcurrent = 1, provider = null, model = null }) {
     if (typeof name !== "string" || !name.trim()) throw new TypeError("worker name is required");
     if (typeof role !== "string" || !role.trim()) throw new TypeError("worker role is required");
     if (typeof execute !== "function") throw new TypeError("worker execute must be a function");
@@ -22,14 +31,16 @@ export class AgentWorkforce {
       throw new TypeError("worker maxConcurrent must be a positive integer");
     }
     if (this.#workers.has(name)) throw new TypeError(`Worker already registered: ${name}`);
-    this.#workers.set(name, Object.freeze({ name, role, execute, maxConcurrent }));
+    const profile = this.store.ensureWorker({ worker: name, role, provider, model });
+    this.#workers.set(name, Object.freeze({ name, role, execute, maxConcurrent, provider, model }));
     this.#active.set(name, 0);
-    return this;
+    return profile;
   }
 
   list() {
-    return [...this.#workers.values()].map(({ name, role, maxConcurrent }) => ({
-      name, role, maxConcurrent, active: this.#active.get(name)
+    return [...this.#workers.values()].map(({ name, role, maxConcurrent, provider, model }) => ({
+      name, role, maxConcurrent, provider, model, active: this.#active.get(name),
+      profile: this.store.getWorkerProfile?.(name) ?? null
     }));
   }
 
@@ -46,19 +57,53 @@ export class AgentWorkforce {
       return { status: "busy", taskId, worker, reason: "worker concurrency limit reached" };
     }
 
+    // Each specialist sees only its own memory and task history.
+    const memory = this.store.listMemory?.(worker, { limit: 20 }) ?? [];
+    const priorTask = this.store.getTask?.(worker, taskId) ?? null;
     this.#active.set(worker, this.#active.get(worker) + 1);
+    this.store.saveTask?.(worker, taskId, { status: "running", task: structuredClone(task), startedAt: new Date().toISOString() });
+    this.store.appendMemory(worker, { type: "task.started", taskId });
     try {
       const result = await specialist.execute(structuredClone(task), {
-        taskId, worker: specialist.name, role: specialist.role, signal
+        taskId, worker: specialist.name, role: specialist.role, signal, memory, priorTask
       });
-      return { status: "completed", taskId, worker, result };
+      if (signal?.aborted) throw new DOMException("Task aborted", "AbortError");
+
+      let review = { status: "not_configured", approved: false };
+      if (this.reviewer) {
+        try {
+          const verdict = await this.reviewer({
+            task: structuredClone(task), result: structuredClone(result),
+            taskId, worker: specialist.name, role: specialist.role
+          });
+          review = {
+            status: verdict?.approved === true ? "approved" : "rejected",
+            approved: verdict?.approved === true,
+            notes: typeof verdict?.notes === "string" ? verdict.notes.slice(0, 2000) : ""
+          };
+        } catch (error) {
+          review = { status: "error", approved: false, notes: String(error?.message ?? error).slice(0, 500) };
+        }
+      }
+
+      const status = review.approved ? "completed" : (review.status === "rejected" ? "rejected" : "needs_review");
+      this.store.saveTask?.(worker, taskId, {
+        status, result: structuredClone(result), review, completedAt: new Date().toISOString()
+      });
+      this.store.appendMemory(worker, { type: "task.result", taskId, status, review });
+      return { status, taskId, worker, result, review };
     } catch (error) {
-      return {
-        status: "failed", taskId, worker,
-        error: { name: error?.name ?? "Error", message: error?.message ?? String(error) }
-      };
+      const failure = { name: error?.name ?? "Error", message: error?.message ?? String(error) };
+      this.store.saveTask?.(worker, taskId, { status: "failed", error: failure, completedAt: new Date().toISOString() });
+      this.store.appendMemory(worker, { type: "task.failed", taskId, error: failure });
+      return { status: "failed", taskId, worker, error: failure };
     } finally {
       this.#active.set(worker, this.#active.get(worker) - 1);
     }
+  }
+
+  async delegateMany(assignments = []) {
+    if (!Array.isArray(assignments)) throw new TypeError("assignments must be an array");
+    return Promise.all(assignments.map((assignment) => this.delegate(assignment)));
   }
 }
