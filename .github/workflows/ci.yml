@@ -1,4 +1,10 @@
 name: CI
+# Integration tests exercise the live Registry feature branch and signed catalog APIs.
+# Keep the cross-repository matrix aligned with the current Registry branch head.
+# Registry archive installation remains independently covered by its own CI matrix.
+# Runtime integration confirms signed catalog installation pauses for human approval.
+# Catalog loader preserves the verified attestation used by the install callback.
+# Integration test resolves the sibling Registry checkout for local Windows execution.
 
 on:
   push:
@@ -17,7 +23,13 @@ jobs:
         node-version: [20, 22, 24]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: vippr90/ma-ai-skill-registry
+          ref: feature/remote-catalog-v0.1-rebased
+          path: ma-ai-skill-registry
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
       - run: node --test
+      - run: node --test test/registry-integration.integration.js
