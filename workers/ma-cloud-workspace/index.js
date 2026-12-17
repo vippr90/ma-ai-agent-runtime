@@ -4,6 +4,7 @@ import { R2SkillStorage } from "ma-ai-skill-registry/r2-storage";
 import { sha256Hex } from "../../src/json.js";
 import { D1WorkforceRunner } from "../../src/d1-workforce-runner.js";
 import { createCloudWorkforce, normalizeWorkforceTask } from "./workforce.js";
+import { D1SkillSecurityStore } from "../../src/d1-skill-security-store.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_SKILL_BODY_BYTES = 6 * 1024 * 1024;
@@ -100,10 +101,31 @@ async function handleApi(request, env) {
   const skillParts = path.split("/");
   const skillId = skillParts.length === 5 && skillParts[1] === "api" && skillParts[2] === "skills" && /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(skillParts[3]) ? skillParts[3] : null;
   const action = skillId ? skillParts[4] : null;
-  if (skillId && (action === "enable" || action === "disable") && request.method === "POST") {
+  if (skillId && action === "security" && request.method === "GET") {
+    if (!env.DB) return json({ error: "D1 binding is unavailable" }, 503);
+    const securityStore = new D1SkillSecurityStore(env.DB);
+    return json({ security: await securityStore.get(skillId) });
+  }
+
+  if (skillId && (action === "enable" || action === "disable" || action === "quarantine") && request.method === "POST") {
     if (env.MA_SKILL_REGISTRY_ENABLED !== "true") return json({ error: "Skill Registry is not enabled" }, 503);
     if (!env.SKILLS) return json({ error: "Skill object storage binding is not configured" }, 503);
     const registry = new CloudSkillRegistry(new R2SkillStorage(env.SKILLS));
+    if (action === "quarantine") {
+      if (!env.DB) return json({ error: "D1 binding is unavailable" }, 503);
+      const securityStore = new D1SkillSecurityStore(env.DB);
+      try {
+        const parsed = await readJsonLimited(request);
+        if (parsed.error) return json({ error: parsed.error }, parsed.status);
+        const reason = typeof parsed.body?.reason === "string" ? parsed.body.reason.slice(0, 500) : "Administrator-requested Skill quarantine";
+        const state = await securityStore.quarantine(skillId, reason);
+        await registry.disable(skillId);
+        await recordEvent(env, "skill.quarantined", JSON.stringify({ id: skillId, reason }));
+        return json({ security: state, skill: { id: skillId, enabled: false } });
+      } catch (error) {
+        return json({ error: String(error?.message ?? error).slice(0, 1000) }, 400);
+      }
+    }
     if (action === "disable") {
       try {
         const result = await registry.disable(skillId);
