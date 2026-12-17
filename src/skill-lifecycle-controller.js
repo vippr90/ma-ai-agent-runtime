@@ -67,6 +67,20 @@ export class SkillLifecycleController {
     }
   }
 
+  async assertExecutionAllowed({ skillId } = {}) {
+    if (!ID_RE.test(String(skillId ?? ""))) return false;
+    try {
+      // Lightweight last-moment check: do not reload or re-parse the Skill.
+      // Durable security state is authoritative across Worker isolates.
+      if (await this.securityStore.isBlocked(skillId) !== false) return false;
+      await this.monitor.assertActive(skillId);
+      return true;
+    } catch {
+      // Any unavailable or malformed security signal fails closed.
+      return false;
+    }
+  }
+
   async enable(skillId, { trust = false, expectedDigest, acceptFindings = false } = {}) {
     if (!ID_RE.test(String(skillId ?? ""))) throw new TypeError("valid skillId is required");
     if (typeof this.registry.verify !== "function" || typeof this.registry.enable !== "function") throw new TypeError("Registry does not support trusted enablement");
