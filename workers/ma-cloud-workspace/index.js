@@ -150,7 +150,7 @@ async function handleApi(request, env) {
     }
   }
 
-  const cancelTaskMatch = path.match(/^\\/api\\/workforce\\/tasks\\/([A-Za-z0-9._:-]{1,128})\\/cancel$/);
+  const cancelTaskMatch = path.match(/^\/api\/workforce\/tasks\/([A-Za-z0-9._:-]{1,128})\/cancel$/);
   if (cancelTaskMatch && request.method === "POST") {
     if (env.MA_WORKFORCE_ENABLED !== "true") return json({ error: "Workforce is not enabled" }, 503);
     const queue = new D1TaskQueue(env.DB);
