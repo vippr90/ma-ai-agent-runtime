@@ -249,3 +249,18 @@ test("observer failures do not interrupt task execution or erase internal audit"
   assert.ok(result.audit.some(event => event.type === "tool.completed"));
   assert.ok(result.audit.some(event => event.type === "task.completed"));
 });
+
+test("rejected async event observers do not block or fail task execution", async () => {
+  const runtime = new AgentRuntime({
+    tools: makeTools(),
+    policy: new PolicyEngine({ mode: "open" }),
+    onEvent: async () => { throw new Error("async observer unavailable"); }
+  });
+  const result = await runtime.run({
+    taskId: "t-async-observer-failure",
+    steps: [{ tool: "add", input: { a: 20, b: 22 } }]
+  });
+  assert.equal(result.status, "completed");
+  assert.equal(result.results[0].output, 42);
+  assert.ok(result.audit.some(event => event.type === "task.completed"));
+});
