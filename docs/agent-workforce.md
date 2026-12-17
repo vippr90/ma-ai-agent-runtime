@@ -95,6 +95,7 @@ D1 write safety:
 - Queue-to-profile synchronization matches both task_id and worker_id; it must never update another specialist's profile even if a task identifier is reused in that specialist's separate history.
 - Completion/review finalization requires the corresponding worker task profile to exist before the queue row can be finalized. Lease owner and expiry are checked in the same conditional update.
 - Input sizes, status values, memory types, list limits, and identifier lengths are validated before writes. Memory insertion and pruning are one batch.
+- Workforce POST accepts an optional Idempotency-Key header (or idempotency_key field). The key is hashed into a stable task ID; identical retries return the existing task, while reuse with a different worker or payload returns HTTP 409.
 - SQLite migration validation exercises single-claim behavior, rollback after an injected second-write failure, retry recovery, and cross-worker isolation. This is a local compatibility test, not proof of production D1 schema or remote concurrency.
 
 `InMemoryAgentStore` and `InMemoryTaskQueue` are volatile. They are useful for tests and same-process orchestration only; they do not survive restart. Use the D1 adapters for durable state only after the cloud safety gates pass.
