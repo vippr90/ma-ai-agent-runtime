@@ -107,6 +107,21 @@ async function readJsonLimited(request) {
   try { return { body: JSON.parse(new TextDecoder().decode(bytes)) }; }
   catch { return { error: "Invalid JSON", status: 400 }; }
 }
+
+export function normalizeMemoryRequest(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { error: "Request body must be a JSON object", status: 400 };
+  }
+  const content = typeof body.content === "string" ? body.content.trim() : "";
+  if (!content) return { error: "Memory content is required", status: 400 };
+  if (content.length > 10000) return { error: "Memory content exceeds 10000 characters", status: 400 };
+  const rawCategory = body.category === undefined ? "general" : body.category;
+  if (typeof rawCategory !== "string") return { error: "Memory category must be a string", status: 400 };
+  const category = rawCategory.trim() || "general";
+  if (category.length > 80) return { error: "Memory category exceeds 80 characters", status: 400 };
+  if (/[\\u0000-\\u001f\\u007f]/.test(category)) return { error: "Memory category contains invalid control characters", status: 400 };
+  return { value: { content, category } };
+}
 async function handleApi(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -163,19 +178,18 @@ async function handleApi(request, env) {
     return json({ memory: result.results || [] });
   }
   if (path === "/api/memory" && request.method === "POST") {
-    let body;
-    try { body = await request.json(); }
-    catch { return json({ error: "Invalid JSON" }, 400); }
-    const content = typeof body.content === "string" ? body.content.trim().slice(0, 10000) : "";
-    const category = typeof body.category === "string" ? body.category.trim().slice(0, 80) : "general";
-    if (!content) return json({ error: "Memory content is required" }, 400);
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, parsed.status);
+    const normalized = normalizeMemoryRequest(parsed.body);
+    if (normalized.error) return json({ error: normalized.error }, normalized.status);
+    const { content, category } = normalized.value;
     const memoryId = uuid();
     const timestamp = now();
     await env.DB.prepare(
       "INSERT INTO memory (id, category, content, created_at) VALUES (?, ?, ?, ?)"
-    ).bind(memoryId, category || "general", content, timestamp).run();
+    ).bind(memoryId, category, content, timestamp).run();
     await recordEvent(env, "memory.saved", memoryId);
-    return json({ memory: { id: memoryId, category: category || "general", content, created_at: timestamp } }, 201);
+    return json({ memory: { id: memoryId, category, content, created_at: timestamp } }, 201);
   }
   return json({ error: "Not found" }, 404);
 }
