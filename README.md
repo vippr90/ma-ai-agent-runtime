@@ -139,3 +139,8 @@ Regression coverage includes slow Registry-load/quarantine races, D1 read outage
 
 
 Authorization adapters must return an explicit boolean: only `isBlocked() === false` and `workerPolicy.authorize() === true` permit progress. Undefined, malformed or truthy non-boolean responses are denied.
+
+
+### Concurrent Skill security transitions
+
+The D1 security-state row carries a monotonic `revision`. Quarantine and revoke advance it atomically; reviewed restoration captures the revision before integrity review and clears the block only with a conditional update against that exact revision. A concurrent quarantine/revoke therefore wins over a stale restore. The additive migration is `0007_skill_security_revision.sql`; it is source-only until separately reviewed and applied through an approved migration process.
