@@ -142,6 +142,17 @@ async function handleApi(request, env) {
     if (parsed.error) return json({ error: parsed.error }, parsed.status);
     const normalized = normalizeWorkforceTask(parsed.body, request.headers.get("idempotency-key") || "");
     if (normalized.error) return json({ error: normalized.error }, 400);
+    if (normalized.value.task.skillIds.length) {
+      if (env.MA_SKILL_REGISTRY_ENABLED !== "true" || !env.SKILLS) {
+        return json({ error: "Requested Skills are unavailable because the cloud Skill Registry is disabled" }, 503);
+      }
+      const registry = new CloudSkillRegistry(new R2SkillStorage(env.SKILLS));
+      try {
+        for (const id of normalized.value.task.skillIds) await registry.loadEnabled(id, { maxEntryBytes: 8192 });
+      } catch (error) {
+        return json({ error: String(error?.message ?? error).slice(0, 500) }, 400);
+      }
+    }
     // Enqueueing is storage-only; do not initialize model adapters or write worker profiles here.
     // The scheduled runner registers specialists when it is ready to process queued work.
     const queue = new D1TaskQueue(env.DB);
