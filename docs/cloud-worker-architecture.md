@@ -1,0 +1,55 @@
+# MA Core cloud Worker architecture
+
+## One Worker implementation
+
+`workers/ma-cloud-workspace/index.js` is the canonical Worker entrypoint. The former
+`cloud/worker/src/index.js` is now a compatibility re-export only; it contains no
+independent request handling or scheduler logic. The existing Wrangler configuration
+under `cloud/worker/wrangler.toml` points to the canonical entrypoint, while the
+existing dashboard assets remain under `cloud/worker/public`.
+
+This removes the duplicate Worker implementation without creating a second deployment.
+The legacy `/api/tasks` and `/api/memory` routes retain the original D1 table contract
+(`tasks`, `memory`, `events`). Workforce routes remain separate and gated by
+`MA_WORKFORCE_ENABLED=true`; they require the Workforce migrations and model provider
+secret, neither of which is activated by this change.
+
+## Skill Registry in the cloud architecture
+
+The canonical Skill Registry source remains in the separate
+[ma-ai-skill-registry repository](https://github.com/vippr90/ma-ai-skill-registry).
+Its cloud branch adds:
+- a portable static evaluator with no Node filesystem dependency;
+- an R2 bucket adapter with namespaced object keys;
+- a cloud registry that stores immutable package files under SHA-256-addressed keys;
+- a registry descriptor written last as the install commit marker;
+- integrity verification, static evaluation, explicit trust, enable/disable and removal.
+
+The intended cloud data path is:
+
+1. The canonical MA Worker receives an authenticated Skill Registry request.
+2. The Registry layer validates the manifest and package paths, scans text files, and computes the package digest.
+3. Package objects are written to an existing object-storage binding; a catalogue descriptor is written last.
+4. New Skills remain disabled. Explicit trust, digest equality, and static review are required before enabling.
+5. Runtime tool registration must consume only reviewed, enabled Skills through a separate capability allowlist. This repository does not execute Skill code or treat a clean static scan as a safety guarantee.
+
+The cloud Registry package is not yet imported into the Worker bundle. The two repositories
+do not currently share a published package or workspace dependency, and adding an
+unverified remote dependency would make builds less reproducible. The adapter is therefore
+implemented and tested independently; the Worker integration point is deliberately held
+until the package can be bundled reproducibly.
+
+## Deployment and billing gates
+
+No R2 bucket binding is enabled in Wrangler. No bucket or other resource was created.
+R2 account eligibility and billing are unverified, and the existing D1 schema discrepancy
+remains unresolved. Do not deploy, bind a production bucket, or apply migrations until
+those gates are cleared with an authorized read-only review and backup plan.
+
+## Known limitation
+
+R2 does not provide a transaction spanning package objects and the catalogue descriptor.
+The descriptor-last approach prevents partially uploaded packages from appearing as
+installed, but concurrent installs for the same Skill ID must be serialized by the caller.
+A transactional catalogue (for example, an already-authorized database) is a future
+hardening step; no automatic data deletion or retention policy is introduced here.
