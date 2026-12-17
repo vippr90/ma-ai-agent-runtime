@@ -83,7 +83,11 @@ export class AgentRuntime {
     // Event observers are best-effort integrations: their failures must not
     // interrupt policy decisions, tool execution, or task-state transitions.
     try {
-      this.onEvent(record);
+      const observerResult = this.onEvent(record);
+      if (observerResult && typeof observerResult.then === "function") {
+        // Do not await observers: telemetry must not add latency to task execution.
+        void Promise.resolve(observerResult).catch(() => {});
+      }
     } catch {
       // The in-memory audit record remains available in the task result.
     }
