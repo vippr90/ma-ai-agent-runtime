@@ -69,7 +69,7 @@ export class AgentWorkforce {
       // Each specialist sees only its own memory and task history.
       const memory = await this.store.listMemory?.(worker, { limit: 20 }) ?? [];
       const priorTask = await this.store.getTask?.(worker, taskId) ?? null;
-      if (priorTask && !(resume && ["failed", "running"].includes(priorTask.status))) {
+      if (priorTask && !(resume && ["failed", "running", "queued"].includes(priorTask.status))) {
         return { status: "duplicate", taskId, worker, reason: "taskId already exists in this worker profile" };
       }
       await this.store.saveTask?.(worker, taskId, { status: "running", task: structuredClone(task), startedAt: new Date().toISOString() });
