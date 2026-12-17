@@ -81,9 +81,10 @@ export class D1TaskQueue {
         WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
         .bind(resultJson, timestamp, id, leaseOwner, timestamp),
       this.db.prepare(`UPDATE worker_task_profiles SET result_json=?, status='completed', updated_at=?
-        WHERE task_id=? AND EXISTS (SELECT 1 FROM workforce_queue
-          WHERE task_id=? AND status='completed' AND result_json=? AND updated_at=?)`)
-        .bind(resultJson, timestamp, id, id, resultJson, timestamp)
+        WHERE task_id=? AND worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?)
+          AND EXISTS (SELECT 1 FROM workforce_queue
+            WHERE task_id=? AND status='completed' AND result_json=? AND updated_at=?)`)
+        .bind(resultJson, timestamp, id, id, id, resultJson, timestamp)
     ]);
     if (!results[0]?.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
     return this.get(taskId);
@@ -106,9 +107,10 @@ export class D1TaskQueue {
         WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
         .bind(resultJson, timestamp, id, leaseOwner, timestamp),
       this.db.prepare(`UPDATE worker_task_profiles SET status=?, result_json=?, review_json=?, updated_at=?
-        WHERE task_id=? AND EXISTS (SELECT 1 FROM workforce_queue
-          WHERE task_id=? AND status='needs_review' AND result_json=? AND updated_at=?)`)
-        .bind(workerTaskStatus, resultOnlyJson, reviewJson, timestamp, id, id, resultJson, timestamp)
+        WHERE task_id=? AND worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?)
+          AND EXISTS (SELECT 1 FROM workforce_queue
+            WHERE task_id=? AND status='needs_review' AND result_json=? AND updated_at=?)`)
+        .bind(workerTaskStatus, resultOnlyJson, reviewJson, timestamp, id, id, id, resultJson, timestamp)
     ]);
     if (!results[0]?.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
     return this.get(taskId);
@@ -125,9 +127,10 @@ export class D1TaskQueue {
         WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
         .bind(timestamp, id, leaseOwner, timestamp),
       this.db.prepare(`UPDATE worker_task_profiles SET status='queued', updated_at=?
-        WHERE task_id=? AND EXISTS (SELECT 1 FROM workforce_queue
-          WHERE task_id=? AND status='queued' AND updated_at=? AND lease_owner IS NULL)`)
-        .bind(timestamp, id, id, timestamp)
+        WHERE task_id=? AND worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?)
+          AND EXISTS (SELECT 1 FROM workforce_queue
+            WHERE task_id=? AND status='queued' AND updated_at=? AND lease_owner IS NULL)`)
+        .bind(timestamp, id, id, id, timestamp)
     ]);
     if (!results[0]?.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
     return this.get(taskId);
@@ -147,9 +150,10 @@ export class D1TaskQueue {
         WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
         .bind(status, errorJson, timestamp, taskId, owner, timestamp),
       this.db.prepare(`UPDATE worker_task_profiles SET status=?, error_json=?, updated_at=?
-        WHERE task_id=? AND EXISTS (SELECT 1 FROM workforce_queue
-          WHERE task_id=? AND status=? AND updated_at=? AND lease_owner IS NULL)`)
-        .bind(status, errorJson, timestamp, taskId, taskId, status, timestamp)
+        WHERE task_id=? AND worker_id=(SELECT worker_id FROM workforce_queue WHERE task_id=?)
+          AND EXISTS (SELECT 1 FROM workforce_queue
+            WHERE task_id=? AND status=? AND updated_at=? AND lease_owner IS NULL)`)
+        .bind(status, errorJson, timestamp, taskId, taskId, taskId, status, timestamp)
     ]);
     if (!results[0]?.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
     return this.get(taskId);
@@ -164,9 +168,12 @@ export class D1TaskQueue {
         WHERE status='running' AND lease_expires_at <= ?`).bind(timestamp, timestamp),
       this.db.prepare(`UPDATE worker_task_profiles SET status=(
           SELECT status FROM workforce_queue WHERE workforce_queue.task_id=worker_task_profiles.task_id
+          AND workforce_queue.worker_id=worker_task_profiles.worker_id
         ), updated_at=?
-        WHERE task_id IN (SELECT task_id FROM workforce_queue
-          WHERE status IN ('queued','failed') AND updated_at=? AND lease_owner IS NULL)`)
+        WHERE EXISTS (SELECT 1 FROM workforce_queue
+          WHERE workforce_queue.task_id=worker_task_profiles.task_id
+            AND workforce_queue.worker_id=worker_task_profiles.worker_id
+            AND status IN ('queued','failed') AND updated_at=? AND lease_owner IS NULL)`)
         .bind(timestamp, timestamp)
     ]);
     return results[0]?.meta?.changes ?? 0;
