@@ -273,3 +273,37 @@ test("cloud workforce task intake allows only named safe specialist queues", asy
   assert.match(normalizeWorkforceTask({ worker: "data", prompt: " " }).error, /prompt is required/);
   assert.match(normalizeWorkforceTask({ worker: "clerk", prompt: "x".repeat(20001) }).error, /exceeds/);
 });
+
+
+test("same worker cannot execute the same task ID concurrently", async () => {
+  const store = new InMemoryAgentStore();
+  let release;
+  let started;
+  const startSignal = new Promise((resolve) => { started = resolve; });
+  const blocker = new Promise((resolve) => { release = resolve; });
+  let executions = 0;
+  const workforce = new AgentWorkforce({
+    store,
+    reviewer: async () => ({ approved: true })
+  });
+  await workforce.register({
+    name: "research",
+    role: "Research",
+    maxConcurrent: 2,
+    execute: async () => {
+      executions += 1;
+      started();
+      await blocker;
+      return "done";
+    }
+  });
+  const first = workforce.delegate({ worker: "research", taskId: "same-running", task: { q: 1 } });
+  await startSignal;
+  const second = await workforce.delegate({ worker: "research", taskId: "same-running", task: { q: 2 } });
+  assert.equal(second.status, "busy");
+  release();
+  const completed = await first;
+  assert.equal(completed.status, "completed");
+  assert.equal(executions, 1);
+  assert.equal(store.getTask("research", "same-running").task.q, 1);
+});
