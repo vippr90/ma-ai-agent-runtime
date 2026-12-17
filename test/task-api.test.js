@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeTaskRequest, normalizeMemoryRequest, isAuthorized } from "../workers/ma-cloud-workspace/index.js";
+import worker, { normalizeTaskRequest, normalizeMemoryRequest, isAuthorized } from "../workers/ma-cloud-workspace/index.js";
 
 test("accepts health_check with an explicit executor type", () => {
   const result = normalizeTaskRequest({ type: "health_check", title: "Check D1" });
@@ -84,4 +84,59 @@ test("memory input validates category and applies safe defaults", () => {
   assert.equal(normalizeMemoryRequest({ content: "note", category: 42 }).status, 400);
   assert.equal(normalizeMemoryRequest({ content: "note", category: "x".repeat(81) }).status, 400);
   assert.equal(normalizeMemoryRequest({ content: "note", category: "bad\\ncategory" }).status, 400);
+});
+
+
+function createMemoryTestEnv() {
+  const writes = [];
+  const db = {
+    prepare(sql) {
+      return {
+        values: [],
+        bind(...values) { this.values = values; return this; },
+        async run() { writes.push({ sql, values: this.values }); return { success: true }; },
+        async all() { return { results: [] }; }
+      };
+    }
+  };
+  return { env: { DB: db, MA_ADMIN_TOKEN: "test-admin-token" }, writes };
+}
+
+test("memory API requires bearer authorization before database access", async () => {
+  const { env, writes } = createMemoryTestEnv();
+  const response = await worker.fetch(new Request("https://ma.test/api/memory", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ content: "private note" })
+  }), env);
+  assert.equal(response.status, 401);
+  assert.equal(writes.length, 0);
+});
+
+test("memory API rejects invalid input without writing to D1", async () => {
+  const { env, writes } = createMemoryTestEnv();
+  const response = await worker.fetch(new Request("https://ma.test/api/memory", {
+    method: "POST",
+    headers: { authorization: "Bearer test-admin-token", "content-type": "application/json" },
+    body: JSON.stringify({ content: "note", category: 7 })
+  }), env);
+  assert.equal(response.status, 400);
+  assert.equal(writes.length, 0);
+});
+
+test("memory API stores validated content and records an audit event", async () => {
+  const { env, writes } = createMemoryTestEnv();
+  const response = await worker.fetch(new Request("https://ma.test/api/memory", {
+    method: "POST",
+    headers: { authorization: "Bearer test-admin-token", "content-type": "application/json" },
+    body: JSON.stringify({ content: "  persistent fact  ", category: "project" })
+  }), env);
+  const payload = await response.json();
+  assert.equal(response.status, 201);
+  assert.equal(payload.memory.content, "persistent fact");
+  assert.equal(payload.memory.category, "project");
+  assert.equal(writes.length, 2);
+  assert.match(writes[0].sql, /INSERT INTO memory/);
+  assert.deepEqual(writes[0].values.slice(1, 3), ["project", "persistent fact"]);
+  assert.match(writes[1].sql, /INSERT INTO events/);
+  assert.equal(writes[1].values[1], "memory.saved");
 });
