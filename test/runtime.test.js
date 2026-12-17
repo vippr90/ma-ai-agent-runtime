@@ -81,6 +81,26 @@ test("duplicate tool names are rejected", () => {
   assert.throws(() => tools.register({ name: "add", execute: () => 0 }), /already registered/);
 });
 
+test("the same task cannot execute concurrently under one task ID", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const tools = new ToolRegistry().register({
+    name: "slow",
+    execute: async () => { await gate; return "done"; }
+  });
+  const runtime = new AgentRuntime({ tools, policy: new PolicyEngine({ mode: "open" }) });
+  const first = runtime.run({ taskId: "t-concurrent", steps: [{ tool: "slow" }] });
+  await assert.rejects(
+    () => runtime.run({ taskId: "t-concurrent", steps: [{ tool: "slow" }] }),
+    /already active/
+  );
+  assert.equal(runtime.cancel("t-concurrent"), false);
+  release();
+  const completed = await first;
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.results.length, 1);
+});
+
 test("pending task can be cancelled and cannot later be resumed", async () => {
   const runtime = new AgentRuntime({ tools: makeTools(), policy: new PolicyEngine({ mode: "confirm" }) });
   await runtime.run({ taskId: "t-cancel", steps: [{ tool: "add" }] });
