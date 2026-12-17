@@ -12,6 +12,7 @@ const base = {
   requires_payment_card: false,
   automatic_paid_overage: false,
   requires_pc: false,
+  requires_self_hosted_runner: false,
   requires_account: false,
   cloud_compatible: true,
   evidence_verified: true,
