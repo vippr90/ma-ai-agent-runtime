@@ -83,7 +83,9 @@ test("memory input validates category and applies safe defaults", () => {
   });
   assert.equal(normalizeMemoryRequest({ content: "note", category: 42 }).status, 400);
   assert.equal(normalizeMemoryRequest({ content: "note", category: "x".repeat(81) }).status, 400);
-  assert.equal(normalizeMemoryRequest({ content: "note", category: "bad\\ncategory" }).status, 400);
+  assert.equal(normalizeMemoryRequest({ content: "note", category: "bad\ncategory" }).status, 400);
+  assert.equal(normalizeMemoryRequest({ content: "note", category: "bad\tcategory" }).status, 400);
+  assert.equal(normalizeMemoryRequest({ content: "note", category: "folder\\name" }).value.category, "folder\\name");
 });
 
 
