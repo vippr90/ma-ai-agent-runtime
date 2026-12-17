@@ -44,7 +44,7 @@ export class AgentWorkforce {
     })));
   }
 
-  async delegate({ worker, taskId, task, signal } = {}) {
+  async delegate({ worker, taskId, task, signal, resume = false } = {}) {
     const specialist = this.#workers.get(worker);
     if (!specialist) throw new TypeError(`Worker not registered: ${worker}`);
     if (typeof taskId !== "string" || !taskId.trim()) throw new TypeError("taskId is required");
@@ -60,7 +60,9 @@ export class AgentWorkforce {
     // Each specialist sees only its own memory and task history.
     const memory = await this.store.listMemory?.(worker, { limit: 20 }) ?? [];
     const priorTask = await this.store.getTask?.(worker, taskId) ?? null;
-    if (priorTask) return { status: "duplicate", taskId, worker, reason: "taskId already exists in this worker profile" };
+    if (priorTask && !(resume && ["failed", "running"].includes(priorTask.status))) {
+      return { status: "duplicate", taskId, worker, reason: "taskId already exists in this worker profile" };
+    }
     this.#active.set(worker, this.#active.get(worker) + 1);
     try {
       await this.store.saveTask?.(worker, taskId, { status: "running", task: structuredClone(task), startedAt: new Date().toISOString() });
