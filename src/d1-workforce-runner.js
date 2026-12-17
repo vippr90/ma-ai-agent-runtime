@@ -23,6 +23,17 @@ export class D1WorkforceRunner {
         task: item.task,
         resume: item.attempts > 1
       });
+      if (outcome.status === "duplicate") {
+        const saved = await this.workforce.store?.getTask?.(item.worker, item.taskId);
+        if (saved?.status === "completed") {
+          await this.queue.complete(item.taskId, this.owner, saved);
+          return { status: "completed", taskId: item.taskId, reconciled: true, outcome: saved };
+        }
+        if (["needs_review", "rejected"].includes(saved?.status)) {
+          await this.queue.needsReview(item.taskId, this.owner, saved.result ?? null, saved.review ?? { status: saved.status });
+          return { status: "needs_review", taskId: item.taskId, reconciled: true, outcome: saved };
+        }
+      }
       if (outcome.status === "completed") {
         await this.queue.complete(item.taskId, this.owner, outcome);
         return { status: "completed", taskId: item.taskId, outcome };
