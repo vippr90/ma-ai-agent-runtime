@@ -2,7 +2,7 @@
 
 Audit scope: the two GitHub repositories currently available to the connected GitHub integration:
 - `vippr90/ma-ai-agent-runtime`, branch `ma-cloud-dispatcher-design`
-- `vippr90/ma-ai-skill-registry`, immutable dependency revision `f238ae4de7c282aa533dbf20dc7441e56808d24b`
+- `vippr90/ma-ai-skill-registry`, immutable dependency revision `d20816ad3d0790ce8b7b7be3905b63f166fd6e8e`
 
 This does not include local-only projects, disconnected storage repositories, or live Cloudflare resources.
 
@@ -16,7 +16,7 @@ This does not include local-only projects, disconnected storage repositories, or
 
 ## Skill Registry cloud integration
 
-The Worker consumes cloud-safe package entrypoints from the separate Skill Registry repository, pinned to immutable commit `f238ae4de7c282aa533dbf20dc7441e56808d24b`.
+The Worker consumes cloud-safe package entrypoints from the separate Skill Registry repository, pinned to immutable commit `d20816ad3d0790ce8b7b7be3905b63f166fd6e8e`.
 
 Implemented:
 - portable static evaluation without Node filesystem dependencies in the cloud path;
@@ -27,13 +27,16 @@ Implemented:
 - integrity verification, static evaluation, explicit trust, enable/disable and removal;
 - authenticated Worker endpoints: `GET/POST /api/skills` and `POST /api/skills/{id}/enable|disable`;
 - fail-closed feature flag and missing-bucket behavior;
-- tests using an in-memory bucket implementation, without creating a real R2 bucket.
+- tests using an in-memory bucket implementation, without creating a real R2 bucket;
+- runtime loader that reads only explicitly enabled/trusted Skills, rechecks package integrity and manifest consistency, re-runs static evaluation, and enforces entry-size limits;
+- Workforce task selection through up to five unique `skillIds`, validated before enqueue and revalidated before execution;
+- Skill entry text delivered to the model only as subordinate reference context, with explicit system-level precedence and size limits.
 
 Security boundary:
 - New Skills are disabled by default.
 - Enabling requires explicit trust, a reviewed expected digest, successful integrity verification, and passing static-evaluation policy.
 - The Registry stores and evaluates Skill content; it does not execute arbitrary Skill code.
-- The current Worker integration is a cloud management and storage integration. It does not yet mean every enabled Skill is automatically registered as an executable AgentRuntime tool. A separate capability allowlist and runtime handoff must be completed before that claim is made.
+- Skills currently provide reviewed instruction/reference text only. They are not executable code and are not dynamically registered as tools. Future executable capabilities require a separately designed allowlist and isolated execution boundary.
 
 ## Simplifications applied
 
@@ -57,7 +60,7 @@ Security boundary:
 2. The production D1 schema discrepancy remains unresolved. No remote migration or deployment is permitted until schema reconciliation, backup/restore and restart/concurrency checks are complete.
 3. Workforce remains disabled unless explicitly configured; model-provider entitlement and secret availability are not verified.
 4. The Skill Registry's R2 descriptor update is not a multi-object transaction. Descriptor-last prevents partially uploaded packages from appearing installed, but concurrent installs for the same Skill ID must be serialized. A transactional catalogue is a future hardening option.
-5. Enabled Skills are not yet automatically mapped to AgentRuntime tools. Runtime capability allowlisting and explicit trust handoff remain a separate required step.
+5. Skill-to-Workforce instruction handoff is implemented, but arbitrary Skill code execution and dynamic tool registration are intentionally unsupported. A future capability system must define a narrow allowlist and isolated execution boundary.
 6. The queue has no archive/retention policy. Do not auto-delete tasks or audit records; produce a read-only footprint report first.
 7. No real-world performance benchmark has been run. Structural reductions are verified, but no measured speedup is claimed.
 
