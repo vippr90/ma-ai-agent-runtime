@@ -127,3 +127,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Never commit API keys, access tokens, pe
 - `restoreAfterReview(skillId, { reviewed: true })` requires current integrity verification and a non-blocking static evaluation. It clears the security block but deliberately leaves the Skill disabled; a separate digest-bound enable decision is still required.
 
 The controller coordinates existing components rather than replacing their responsibilities: the Registry owns package/trust metadata, the security store owns durable deny state, the monitor owns violation thresholds and immediate isolate-local quarantine, and the Worker policy owns capability-to-tool authorization. Skill instructions are never executed by this controller.
+
+
+### Lifecycle fail-closed guarantees
+
+The lifecycle authorization path checks the persistent deny state both before and after Registry loading. This second check narrows the race where a Skill is quarantined or revoked while its package is being resolved. A failed persistent-state read denies authorization; monitoring failures cannot turn that denial into an allow.
+
+The isolation monitor treats failure to persist a security event as a security incident: it quarantines the Skill in the current isolate immediately and attempts the durable quarantine callback. The D1 security store treats only an explicit `active` record as unblocked; unknown or malformed persisted statuses are blocked by default.
+
+Regression coverage includes slow Registry-load/quarantine races, D1 read outages, Registry disable failures after durable revocation, digest changes during restoration, audit persistence failure, and unknown persisted security states.
