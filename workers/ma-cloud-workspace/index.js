@@ -65,6 +65,30 @@ async function findByIdempotencyKey(db, key) {
   ).bind(key).first();
 }
 
+function canonicalJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
+}
+
+export function matchesIdempotencyRequest(existing, input) {
+  if (!existing || !input) return false;
+  try {
+    const priorPayload = JSON.parse(existing.payload_json || "{}");
+    return existing.title === input.title &&
+      existing.description === input.description &&
+      canonicalJson(priorPayload) === canonicalJson(input.payload);
+  } catch {
+    return false;
+  }
+}
+
+function idempotencyResponse(existing, input) {
+  return matchesIdempotencyRequest(existing, input)
+    ? json({ task: existing, idempotent_replay: true }, 200)
+    : json({ error: "Idempotency key was already used with a different request" }, 409);
+}
+
 async function readJsonLimited(request) {
   const reader = request.body?.getReader();
   if (!reader) return { error: "Invalid JSON", status: 400 };
@@ -108,7 +132,7 @@ async function handleApi(request, env) {
     const input = normalized.value;
 
     const existing = await findByIdempotencyKey(env.DB, input.idempotencyKey);
-    if (existing) return json({ task: existing, idempotent_replay: true }, 200);
+    if (existing) return idempotencyResponse(existing, input);
 
     const timestamp = now();
     const taskId = uuid();
@@ -119,7 +143,7 @@ async function handleApi(request, env) {
     } catch (error) {
       // A concurrent request may win the unique idempotency-key index.
       const raced = await findByIdempotencyKey(env.DB, input.idempotencyKey);
-      if (raced) return json({ task: raced, idempotent_replay: true }, 200);
+      if (raced) return idempotencyResponse(raced, input);
       throw error;
     }
     await recordEvent(env, "task.queued", JSON.stringify({ taskId, type: input.type }));
