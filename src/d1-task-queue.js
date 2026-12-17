@@ -95,6 +95,17 @@ export class D1TaskQueue {
     return this.get(taskId);
   }
 
+  async defer(taskId, owner) {
+    const timestamp = isoNow();
+    const updated = await this.db.prepare(`UPDATE workforce_queue
+      SET status='queued', attempt_count=MAX(attempt_count-1, 0),
+      lease_owner=NULL, lease_expires_at=NULL, updated_at=?
+      WHERE task_id=? AND status='running' AND lease_owner=? AND lease_expires_at > ?`)
+      .bind(timestamp, required(taskId, "taskId"), required(owner, "lease owner"), timestamp).run();
+    if (!updated.meta?.changes) throw new TypeError("Task lease is missing, expired, or owned by another runner");
+    return this.get(taskId);
+  }
+
   async fail(taskId, owner, error) {
     const item = await this.get(taskId);
     if (!item || item.status !== "running" || item.leaseOwner !== owner || Date.parse(item.leaseExpiresAt) <= Date.now()) {
