@@ -136,3 +136,6 @@ The lifecycle authorization path checks the persistent deny state both before an
 The isolation monitor treats failure to persist a security event as a security incident: it quarantines the Skill in the current isolate immediately and attempts the durable quarantine callback. The D1 security store treats only an explicit `active` record as unblocked; unknown or malformed persisted statuses are blocked by default.
 
 Regression coverage includes slow Registry-load/quarantine races, D1 read outages, Registry disable failures after durable revocation, digest changes during restoration, audit persistence failure, and unknown persisted security states.
+
+
+Authorization adapters must return an explicit boolean: only `isBlocked() === false` and `workerPolicy.authorize() === true` permit progress. Undefined, malformed or truthy non-boolean responses are denied.
