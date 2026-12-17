@@ -122,3 +122,46 @@ test("workforce enqueue uses only D1 queue storage and does not require a model 
   assert.ok(writes.some((sql) => sql.includes("INSERT INTO events")));
   assert.equal(writes.some((sql) => sql.includes("worker_profiles")), false);
 });
+
+
+test("authenticated Workforce cancellation endpoint persists cancellation without running a model", async () => {
+  const writes = [];
+  let cancelled = false;
+  const db = {
+    prepare(sql) {
+      return {
+        sql, values: [],
+        bind(...values) { this.values = values; return this; },
+        async first() {
+          if (sql.includes("SELECT * FROM workforce_queue WHERE task_id=?")) {
+            return {
+              task_id: "task-cancel-api", worker_id: "research", task_json: '{"prompt":"test"}',
+              result_json: null, status: cancelled ? "cancelled" : "running", priority: 0,
+              attempt_count: 1, max_attempts: 3, lease_owner: null, lease_expires_at: null,
+              last_error_json: null, created_at: "2026-12-18T00:00:00.000Z",
+              updated_at: "2026-12-18T00:01:00.000Z"
+            };
+          }
+          return null;
+        },
+        async run() { writes.push({ sql, values: this.values }); return { meta: { changes: 1 } }; }
+      };
+    },
+    async batch(statements) {
+      writes.push(...statements.map(statement => ({ sql: statement.sql, values: statement.values })));
+      cancelled = true;
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    }
+  };
+  const response = await worker.fetch(new Request(
+    "https://ma.test/api/workforce/tasks/task-cancel-api/cancel",
+    { method: "POST", headers: { authorization: "Bearer test-admin-token" } }
+  ), {
+    DB: db, MA_ADMIN_TOKEN: "test-admin-token", MA_WORKFORCE_ENABLED: "true"
+  });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.task, { taskId: "task-cancel-api", status: "cancelled" });
+  assert.ok(writes.some(write => write.sql.includes("UPDATE workforce_queue SET status='cancelled'")));
+  assert.ok(writes.some(write => write.sql.includes("INSERT INTO events")));
+});
