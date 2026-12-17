@@ -120,3 +120,44 @@ export class SkillIsolationMonitor {
     if (this.isQuarantined(skillId)) throw new Error("Skill is quarantined for security review: " + skillId);
   }
 }
+
+
+export function createWorkerSkillAuthorizer({ registry, securityStore, workerPolicy, monitor } = {}) {
+  if (!registry || typeof registry.loadEnabled !== "function") throw new TypeError("Skill Registry is required");
+  if (!securityStore || typeof securityStore.isBlocked !== "function") throw new TypeError("persistent Skill security store is required");
+  if (!(workerPolicy instanceof WorkerCapabilityPolicy)) throw new TypeError("WorkerCapabilityPolicy is required");
+  if (!monitor || typeof monitor.recordViolation !== "function" || typeof monitor.assertActive !== "function") {
+    throw new TypeError("SkillIsolationMonitor is required");
+  }
+  return async ({ skillId, toolName, workerRole } = {}) => {
+    if (!ID_RE.test(String(skillId ?? "")) || !ID_RE.test(String(workerRole ?? ""))) return false;
+    try {
+      if (await securityStore.isBlocked(skillId)) return false;
+      await monitor.assertActive(skillId);
+      const loaded = await registry.loadEnabled(skillId, { maxEntryBytes: 8192 });
+      const authorized = workerPolicy.authorize({
+        worker: workerRole,
+        skill: {
+          id: loaded.id, digest: loaded.digest, enabled: loaded.enabled,
+          trusted: loaded.trusted, capabilities: loaded.capabilities
+        },
+        toolName
+      });
+      if (!authorized) {
+        await monitor.recordViolation({
+          skillId, worker: workerRole, severity: "policy",
+          reason: "Worker role attempted an ungranted Skill capability or tool"
+        });
+      }
+      return authorized;
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      const critical = /integrity|digest|manifest does not match|tamper|static evaluation/i.test(message);
+      await monitor.recordViolation({
+        skillId, worker: workerRole, severity: critical ? "critical" : "policy",
+        reason: message
+      });
+      return false;
+    }
+  };
+}
