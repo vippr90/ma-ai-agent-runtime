@@ -159,3 +159,8 @@ The runtime invokes the tool synchronously immediately after the final deny-stat
 ### Running task cancellation
 
 `AgentRuntime.run({ taskId, steps, signal })` accepts an optional standard `AbortSignal`. `runtime.cancel(taskId)` now aborts an active task as well as cancelling a task waiting for approval. The signal is passed to each tool as `context.signal`; abort-aware tools should stop their own in-flight work promptly. If a tool ignores cancellation and later resolves, the runtime records that completed step, returns `cancelled`, and does not start subsequent steps. This is cooperative cancellation, not a rollback: an external side effect already accepted by a tool cannot be undone by the runtime.
+
+
+### Durable Workforce task cancellation
+
+The authenticated endpoint `POST /api/workforce/tasks/{taskId}/cancel` cancels queued or running work. D1 changes the queue row and any nonterminal worker profile in one batch, clears the lease, and prevents stale runners from finalizing the task. A runner whose heartbeat discovers the cancelled lease aborts its worker signal and reports `cancelled`. Cancellation is refused when a durable completed/reviewable specialist result already exists, preserving restart reconciliation. The API remains behind the existing Workforce feature flag and authentication boundary.
