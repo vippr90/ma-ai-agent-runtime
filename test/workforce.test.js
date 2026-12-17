@@ -640,3 +640,24 @@ test("D1 heartbeat rejects an expired lease or a different runner owner", async 
   const queue = new D1TaskQueue(db);
   await assert.rejects(() => queue.heartbeat("heartbeat-stale", "old-runner", 30000), /missing, expired, or owned/);
 });
+
+
+test("D1 lease claim can skip redundant expiry sweeps after a batch-level recovery", async () => {
+  let recoveryBatches = 0;
+  const db = {
+    prepare(sql) {
+      return {
+        sql, bind() { return this; },
+        first: async () => null
+      };
+    },
+    async batch() { recoveryBatches += 1; return [{ meta: { changes: 0 } }, { meta: { changes: 0 } }]; }
+  };
+  const { D1TaskQueue } = await import("../src/d1-task-queue.js");
+  const queue = new D1TaskQueue(db);
+  await queue.leaseNext({ owner: "runner-one", recoverExpiredBeforeClaim: false });
+  await queue.leaseNext({ owner: "runner-two", recoverExpiredBeforeClaim: false });
+  assert.equal(recoveryBatches, 0);
+  await queue.leaseNext({ owner: "standalone-runner" });
+  assert.equal(recoveryBatches, 1, "standalone claims retain safe recovery by default");
+});
