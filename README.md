@@ -96,7 +96,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 **This MVP is not a sandbox.** Registered tool implementations run with the permissions of the host process. Do not register arbitrary shell, filesystem, network, payment, or account-management tools without least-privilege isolation, input validation, timeouts, and external authorization.
 
-Pending task state and the audit trail are in-memory, not persistent or tamper-proof. A process restart loses pending tasks. Production deployments should add durable append-only storage, authenticated approval channels, schema validation, cancellation persistence, per-tool timeouts, and process isolation.
+Without a configured store, pending task state and audit records remain in memory. With `JsonFileTaskStore`, snapshots survive process restarts. The adapter is for a single runtime process on a local filesystem; it is not a multi-process database, encrypted store, or tamper-proof audit log. Production deployments still need authenticated approval channels, schema validation, per-tool timeouts, process isolation, and backups.
 
 ## Roadmap
 
