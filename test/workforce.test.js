@@ -114,3 +114,29 @@ test("JSON reviewer adapter fails closed on malformed model output", async () =>
   const valid = createJsonReviewAdapter({ execute: async () => ({ content: JSON.stringify({ approved: true, notes: "Evidence matches" }) }) });
   assert.deepEqual(await valid({ task: {}, result: {} }), { approved: true, notes: "Evidence matches" });
 });
+
+test("independent checker keeps its own memory and task profile", async () => {
+  const store = new InMemoryAgentStore();
+  const { createJsonReviewAdapter } = await import("../src/review-adapter.js");
+  const reviewer = createJsonReviewAdapter({
+    store, model: "openai/gpt-oss-20b",
+    execute: async () => ({ content: JSON.stringify({ approved: true, notes: "Passed" }) })
+  });
+  const workforce = new AgentWorkforce({ store, reviewer });
+  workforce.register({ name: "research", role: "Research", execute: async () => "finding" });
+  await workforce.delegate({ worker: "research", taskId: "shared-1", task: {} });
+  assert.equal(store.getWorkerProfile("checker").taskCount, 1);
+  assert.equal(store.getTask("checker", "shared-1").status, "approved");
+  assert.equal(store.getTask("research", "shared-1").status, "completed");
+  assert.ok(store.listMemory("checker").some((entry) => entry.type === "review.completed"));
+});
+
+test("worker profile refuses a reused task ID instead of overwriting its record", async () => {
+  const store = new InMemoryAgentStore();
+  const workforce = new AgentWorkforce({ store, reviewer: async () => ({ approved: true }) });
+  workforce.register({ name: "clerk", role: "Clerk", execute: async () => "ok" });
+  await workforce.delegate({ worker: "clerk", taskId: "same-id", task: { value: 1 } });
+  const duplicate = await workforce.delegate({ worker: "clerk", taskId: "same-id", task: { value: 2 } });
+  assert.equal(duplicate.status, "duplicate");
+  assert.equal(store.getTask("clerk", "same-id").task.value, 1);
+});
