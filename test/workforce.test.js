@@ -1,0 +1,108 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AgentWorkforce } from "../src/agent-workforce.js";
+import { InMemoryAgentStore } from "../src/agent-store.js";
+import { createGroqChatAdapter } from "../src/groq-adapter.js";
+import { InMemoryTaskQueue } from "../src/task-queue.js";
+
+test("worker memory and task profiles are isolated by worker identity", async () => {
+  const store = new InMemoryAgentStore();
+  const workforce = new AgentWorkforce({ store, reviewer: async () => ({ approved: true }) });
+  workforce.register({ name: "research", role: "Research", execute: async (_task, context) => context.memory });
+  workforce.register({ name: "clerk", role: "Clerical", execute: async (_task, context) => context.memory });
+  await workforce.delegate({ worker: "research", taskId: "r-1", task: {} });
+  const research = store.listMemory("research");
+  const clerk = store.listMemory("clerk");
+  assert.ok(research.some((entry) => entry.type === "task.started"));
+  assert.equal(clerk.length, 0);
+  assert.equal(store.getWorkerProfile("research").taskCount, 1);
+  assert.equal(store.getTask("research", "r-1").status, "completed");
+  assert.equal(store.getTask("clerk", "r-1"), null);
+});
+
+test("workforce requires an independent reviewer before accepting a result", async () => {
+  const workforce = new AgentWorkforce({ reviewer: async () => ({ approved: false, notes: "Evidence missing" }) });
+  workforce.register({ name: "analyst", role: "Analysis", execute: async () => ({ answer: 42 }) });
+  const result = await workforce.delegate({ worker: "analyst", taskId: "review-1", task: {} });
+  assert.equal(result.status, "rejected");
+  assert.equal(result.review.status, "rejected");
+  assert.throws(() => new AgentWorkforce(), /independent reviewer is required/);
+});
+
+test("missing reviewer verdict or reviewer outage never counts as accepted", async () => {
+  const workforce = new AgentWorkforce({ reviewer: async () => { throw new Error("review service down"); } });
+  workforce.register({ name: "writer", role: "Writing", execute: async () => "draft" });
+  const result = await workforce.delegate({ worker: "writer", taskId: "review-2", task: {} });
+  assert.equal(result.status, "needs_review");
+  assert.equal(result.review.status, "error");
+});
+
+test("delegateMany dispatches independent tasks concurrently", async () => {
+  let active = 0;
+  let peak = 0;
+  const workforce = new AgentWorkforce({ maxConcurrent: 3, reviewer: async () => ({ approved: true }) });
+  workforce.register({
+    name: "generalist", role: "General",
+    maxConcurrent: 3,
+    execute: async (task) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active -= 1;
+      return task.value;
+    }
+  });
+  const results = await workforce.delegateMany([1, 2, 3].map((value) => ({
+    worker: "generalist", taskId: `parallel-${value}`, task: { value }
+  })));
+  assert.equal(peak, 3);
+  assert.deepEqual(results.map((result) => result.result), [1, 2, 3]);
+  assert.ok(results.every((result) => result.status === "completed"));
+});
+
+test("Groq adapter sends only the selected model and parses the chat response", async () => {
+  let request;
+  const execute = createGroqChatAdapter({
+    apiKey: "test-secret",
+    model: "openai/gpt-oss-20b",
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: "  verified answer  " } }],
+        usage: { total_tokens: 12 }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  });
+  const result = await execute({ prompt: "Check this" });
+  assert.equal(request.url, "https://api.groq.com/openai/v1/chat/completions");
+  assert.equal(request.options.headers.authorization, "Bearer test-secret");
+  assert.equal(JSON.parse(request.options.body).model, "openai/gpt-oss-20b");
+  assert.equal(result.content, "verified answer");
+  assert.equal(result.provider, "groq");
+});
+
+test("Groq adapter refuses missing credentials and oversized prompts", async () => {
+  assert.throws(() => createGroqChatAdapter({ model: "model" }), /API key is required/);
+  const execute = createGroqChatAdapter({ apiKey: "test", model: "model", fetchImpl: async () => { throw new Error("must not fetch"); } });
+  await assert.rejects(() => execute({ prompt: "x".repeat(20001) }), /exceeds/);
+});
+
+test("in-memory queue leases, retries and recovers expired work", () => {
+  const queue = new InMemoryTaskQueue();
+  queue.enqueue({ taskId: "q-1", worker: "research", task: { query: "x" }, maxAttempts: 2 });
+  const leased = queue.leaseNext({ owner: "runner-1", leaseMs: 1000 });
+  assert.equal(leased.status, "running");
+  assert.throws(() => queue.complete("q-1", "runner-2", {}), /owned by another worker/);
+  assert.equal(queue.fail("q-1", "runner-1", new Error("temporary")).status, "queued");
+  const second = queue.leaseNext({ owner: "runner-1", leaseMs: 1000 });
+  assert.equal(second.attempts, 2);
+  assert.equal(queue.recoverExpired(Date.parse(second.leaseExpiresAt) + 1), 1);
+  assert.equal(queue.get("q-1").status, "failed");
+});
+
+test("queue rejects duplicate IDs and enforces capacity", () => {
+  const queue = new InMemoryTaskQueue({ maxItems: 1 });
+  queue.enqueue({ taskId: "q-1", worker: "clerk", task: {} });
+  assert.throws(() => queue.enqueue({ taskId: "q-1", worker: "clerk", task: {} }), /Duplicate/);
+  assert.throws(() => queue.enqueue({ taskId: "q-2", worker: "clerk", task: {} }), /capacity/);
+});
