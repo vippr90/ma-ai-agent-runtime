@@ -97,7 +97,9 @@ async function handleApi(request, env) {
     }
   }
 
-  const skillAction = path.match(/^\\/api\\/skills\\/([a-z0-9]+(?:[.-][a-z0-9]+)*)\\/(enable|disable)$/);
+  const skillParts = path.split("/");
+  const skillId = skillParts.length === 5 && skillParts[1] === "api" && skillParts[2] === "skills" && /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(skillParts[3]) ? skillParts[3] : null;
+  const action = skillId ? skillParts[4] : null;
   if (skillId && (action === "enable" || action === "disable") && request.method === "POST") {
     if (env.MA_SKILL_REGISTRY_ENABLED !== "true") return json({ error: "Skill Registry is not enabled" }, 503);
     if (!env.SKILLS) return json({ error: "Skill object storage binding is not configured" }, 503);
