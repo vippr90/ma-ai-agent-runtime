@@ -63,3 +63,23 @@ The Agent Runtime now has a host-owned `SkillCapabilityPolicy`:
 - Host-originated steps without a `skillId` retain existing behavior. Skill-originated steps must include their verified Skill identity.
 
 This is a security foundation, not an activation of arbitrary Skill tools. No default capability-to-tool grants are configured. No Skill code is executed, no tool is dynamically registered, and no additional Cloudflare resource is required. Before production use, each proposed capability mapping must be reviewed against the actual registered tool, its input schema, side effects, data boundary and approval policy.
+
+
+## Worker-scoped permissions, revocation and Skill isolation
+
+Each specialist role has a separate host-owned capability boundary:
+- `research`: `research.read`, `sources.verify`, `web.search`;
+- `data`: `data.read`, `data.transform`;
+- `clerk`: `text.format`, `task.organize`.
+
+These are role capability ceilings, not automatic tool grants. A second host-owned map must bind a capability label to an exact registered tool name. The current map is intentionally empty because this repository has not yet registered the corresponding cloud-native tools; therefore no Skill can currently obtain a tool-execution grant. A Skill declaring capabilities outside its assigned Worker role is rejected before its text is passed into that Worker.
+
+`createWorkerAgentRuntime` binds a runtime instance to one fixed Worker role and requires the registry-backed authorizer. Skill-tagged steps are checked against: persistent quarantine state, current registry enablement/trust/integrity, the role capability ceiling, and the exact host capability-to-tool mapping. Host-originated steps without a Skill identity continue through the ordinary AgentRuntime policy.
+
+The isolation monitor records policy violations per Skill in a rolling ten-minute window. Three policy violations quarantine that Skill; an integrity, digest, manifest-tampering or static-block signal quarantines immediately. Quarantine is persisted in D1 before attempting to disable the Skill descriptor in object storage. Persistent quarantine is checked before every Skill load/tool authorization, so a Worker restart does not silently restore trust. The authenticated API provides:
+- `GET /api/skills/{id}/security` to inspect security status;
+- `POST /api/skills/{id}/quarantine` to manually revoke use and quarantine a Skill.
+
+A quarantined Skill remains unavailable until an explicit security review. The D1 store includes a deliberate `clearAfterReview(..., { reviewed: true })` primitive; no automatic restoration route is exposed. A manual disable is also available and remains distinct from quarantine.
+
+Migration `0006_skill_security.sql` adds the persistent state and event tables. Local SQLite validation covers quarantine persistence and revocation. It has not been applied to remote D1. If the migration is absent in a deployed environment, Skill use fails closed rather than bypassing security state.
