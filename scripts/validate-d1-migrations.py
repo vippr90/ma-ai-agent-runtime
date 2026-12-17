@@ -396,6 +396,23 @@ def main() -> None:
     assert db.execute(
         "SELECT revision FROM skill_security_state WHERE skill_id='ma.suspicious'"
     ).fetchone()[0] == 1
+    # A second Worker reporting the same incident advances the shared row
+    # without creating a second state record or clearing the deny status.
+    db.execute(
+        """INSERT INTO skill_security_state
+           (skill_id, status, reason, updated_at, quarantined_at, revision)
+           VALUES ('ma.suspicious', 'quarantined', 'duplicate Worker alert', '2026-12-18T00:01:30Z',
+                   '2026-12-18T00:01:30Z', 1)
+           ON CONFLICT(skill_id) DO UPDATE SET
+             status=CASE WHEN skill_security_state.status='revoked' THEN 'revoked' ELSE 'quarantined' END,
+             reason=CASE WHEN skill_security_state.status='revoked' THEN skill_security_state.reason ELSE excluded.reason END,
+             updated_at=excluded.updated_at,
+             quarantined_at=COALESCE(skill_security_state.quarantined_at, excluded.quarantined_at),
+             revision=skill_security_state.revision+1"""
+    )
+    assert db.execute(
+        "SELECT status, revision FROM skill_security_state WHERE skill_id='ma.suspicious'"
+    ).fetchone() == ("quarantined", 2)
     db.execute(
         """INSERT INTO skill_security_state
            (skill_id, status, reason, updated_at, quarantined_at, revision)
@@ -408,22 +425,22 @@ def main() -> None:
     )
     assert db.execute(
         "SELECT status, revision FROM skill_security_state WHERE skill_id='ma.suspicious'"
-    ).fetchone() == ("revoked", 2)
+    ).fetchone() == ("revoked", 3)
     stale_restore = db.execute(
         """UPDATE skill_security_state SET status='active', reason='reviewed', updated_at='2026-12-18T00:03:00Z',
              quarantined_at=NULL, revision=revision+1
-           WHERE skill_id='ma.suspicious' AND revision=1 AND status IN ('quarantined', 'revoked')"""
+           WHERE skill_id='ma.suspicious' AND revision=2 AND status IN ('quarantined', 'revoked')"""
     )
     assert stale_restore.rowcount == 0, "A stale review must not clear a newer revoke"
     valid_restore = db.execute(
         """UPDATE skill_security_state SET status='active', reason='reviewed', updated_at='2026-12-18T00:04:00Z',
              quarantined_at=NULL, revision=revision+1
-           WHERE skill_id='ma.suspicious' AND revision=2 AND status IN ('quarantined', 'revoked')"""
+           WHERE skill_id='ma.suspicious' AND revision=3 AND status IN ('quarantined', 'revoked')"""
     )
     assert valid_restore.rowcount == 1, "A current reviewed restoration should succeed"
     assert db.execute(
         "SELECT status, revision FROM skill_security_state WHERE skill_id='ma.suspicious'"
-    ).fetchone() == ("active", 3)
+    ).fetchone() == ("active", 4)
     assert db.execute("PRAGMA foreign_key_check").fetchall() == [], "Security migration foreign-key check failed"
 
     db.close()
