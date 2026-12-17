@@ -25,7 +25,7 @@ const apiKey = process.env.GROQ_API_KEY; // store only as a secret, never in sou
 const checkerAdapter = createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-20b" });\n\nconst workforce = new AgentWorkforce({
   maxConcurrent: 3,
   store,
-  reviewer: createJsonReviewAdapter({ execute: checkerAdapter })
+  reviewer: createJsonReviewAdapter({ execute: checkerAdapter, store, model: "openai/gpt-oss-20b" })
 });
 
 workforce.register({
@@ -41,6 +41,13 @@ workforce.register({
   provider: "groq",
   model: "qwen/qwen3.8-27b",
   execute: createGroqChatAdapter({ apiKey, model: "qwen/qwen3.8-27b" })
+});
+workforce.register({
+  name: "clerk",
+  role: "Task preparation, formatting and routine administration",
+  provider: "groq",
+  model: "openai/gpt-oss-20b",
+  execute: createGroqChatAdapter({ apiKey, model: "openai/gpt-oss-20b" })
 });
 
 // Delegate multiple tasks at once:
@@ -64,7 +71,7 @@ Groq documents an OpenAI-compatible chat endpoint and API-key authentication. It
 
 `InMemoryAgentStore` and `InMemoryTaskQueue` are volatile. They are useful for tests and same-process orchestration only; they do not survive restart and cannot continue work while the host is offline.
 
-A durable D1 adapter and offline runner are intentionally NOT enabled. The existing D1 schema/table discrepancy and unverified billing/eligibility remain blocking gates. Migration files are design artifacts only until the existing database is reconciled, backed up, tested on a disposable database, and restart/lease/recovery/rollback tests pass. Never claim offline processing before that is completed.
+Migration `0005_agent_workforce.sql` now describes durable worker profiles, isolated memory, task records, and a lease-based queue. It is a design artifact only and has NOT been applied. A durable D1 adapter and offline runner are intentionally NOT enabled. The existing D1 schema/table discrepancy and unverified billing/eligibility remain blocking gates. Migration files are design artifacts only until the existing database is reconciled, backed up, tested on a disposable database, and restart/lease/recovery/rollback tests pass. Never claim offline processing before that is completed.
 
 ## Safety and limits
 
