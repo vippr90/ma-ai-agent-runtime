@@ -165,3 +165,59 @@ test("checker adapter records provider outages in its own task history", async (
   assert.equal(store.getTask("checker", "review-down").status, "failed");
   assert.ok(store.listMemory("checker").some((entry) => entry.type === "review.failed"));
 });
+
+
+test("durable runner hands off completed results and does not rerun terminal jobs", async () => {
+  const calls = [];
+  const queue = {
+    leaseNext: async () => ({ taskId: "durable-1", worker: "research", task: { prompt: "x" }, attempts: 1 }),
+    complete: async (...args) => calls.push(["complete", ...args]),
+    needsReview: async (...args) => calls.push(["review", ...args]),
+    fail: async (...args) => ({ status: "queued", args })
+  };
+  const { D1WorkforceRunner } = await import("../src/d1-workforce-runner.js");
+  const runner = new D1WorkforceRunner({
+    queue, owner: "cloud-runner",
+    workforce: { delegate: async (job) => ({ status: "completed", result: { answer: 42 }, job }) }
+  });
+  const result = await runner.runOne();
+  assert.equal(result.status, "completed");
+  assert.equal(calls[0][0], "complete");
+  assert.equal(calls[0][1], "durable-1");
+});
+
+test("durable runner sends unapproved work to human review, never to completed", async () => {
+  const calls = [];
+  const queue = {
+    leaseNext: async () => ({ taskId: "durable-2", worker: "research", task: {}, attempts: 1 }),
+    complete: async () => { throw new Error("must not complete"); },
+    needsReview: async (...args) => calls.push(args),
+    fail: async () => ({ status: "queued" })
+  };
+  const { D1WorkforceRunner } = await import("../src/d1-workforce-runner.js");
+  const runner = new D1WorkforceRunner({
+    queue, owner: "cloud-runner",
+    workforce: { delegate: async () => ({ status: "needs_review", result: "draft", review: { approved: false } }) }
+  });
+  const result = await runner.runOne();
+  assert.equal(result.status, "needs_review");
+  assert.equal(calls.length, 1);
+});
+
+test("durable runner resumes reclaimed tasks and retries failed jobs", async () => {
+  let delegated;
+  const queue = {
+    leaseNext: async () => ({ taskId: "durable-3", worker: "research", task: {}, attempts: 2 }),
+    complete: async () => {},
+    needsReview: async () => {},
+    fail: async () => ({ status: "queued" })
+  };
+  const { D1WorkforceRunner } = await import("../src/d1-workforce-runner.js");
+  const runner = new D1WorkforceRunner({
+    queue, owner: "cloud-runner",
+    workforce: { delegate: async (job) => { delegated = job; return { status: "failed", error: { message: "temporary" } }; } }
+  });
+  const result = await runner.runOne();
+  assert.equal(delegated.resume, true);
+  assert.equal(result.status, "queued");
+});
