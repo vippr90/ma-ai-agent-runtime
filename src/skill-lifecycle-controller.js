@@ -9,16 +9,11 @@ const DIGEST_RE = /^[a-f0-9]{64}$/;
  */
 export class SkillLifecycleController {
   constructor({ registry, securityStore, workerPolicy, monitor } = {}) {
-    if (!registry || typeof registry.loadEnabled !== "function" ||
-        typeof registry.enable !== "function" || typeof registry.disable !== "function" ||
-        typeof registry.verify !== "function" || typeof registry.evaluate !== "function") {
-      throw new TypeError("A compatible Cloud Skill Registry is required");
+    if (!registry || typeof registry.loadEnabled !== "function") {
+      throw new TypeError("A Skill Registry with loadEnabled() is required");
     }
-    if (!securityStore || typeof securityStore.isBlocked !== "function" ||
-        typeof securityStore.quarantine !== "function" ||
-        typeof securityStore.revoke !== "function" ||
-        typeof securityStore.clearAfterReview !== "function") {
-      throw new TypeError("A persistent Skill security store is required");
+    if (!securityStore || typeof securityStore.isBlocked !== "function") {
+      throw new TypeError("A Skill security store with isBlocked() is required");
     }
     if (!workerPolicy || typeof workerPolicy.authorize !== "function") {
       throw new TypeError("A Worker capability policy is required");
@@ -68,6 +63,7 @@ export class SkillLifecycleController {
 
   async enable(skillId, { trust = false, expectedDigest, acceptFindings = false } = {}) {
     if (!ID_RE.test(String(skillId ?? ""))) throw new TypeError("valid skillId is required");
+    if (typeof this.registry.verify !== "function" || typeof this.registry.enable !== "function") throw new TypeError("Registry does not support trusted enablement");
     if (trust !== true) throw new Error("Explicit human trust confirmation is required");
     if (!DIGEST_RE.test(expectedDigest ?? "")) throw new TypeError("Reviewed SHA-256 expectedDigest is required");
     if (await this.securityStore.isBlocked(skillId)) {
@@ -82,6 +78,7 @@ export class SkillLifecycleController {
 
   async quarantine(skillId, reason = "Security review required") {
     if (!ID_RE.test(String(skillId ?? ""))) throw new TypeError("valid skillId is required");
+    if (typeof this.securityStore.quarantine !== "function") throw new TypeError("Security store does not support quarantine");
     // Persist the deny state first: failure to disable the catalogue must not
     // leave a Skill authorized by the runtime.
     const security = await this.securityStore.quarantine(skillId, reason);
@@ -92,6 +89,7 @@ export class SkillLifecycleController {
 
   async revoke(skillId, reason = "Manually revoked") {
     if (!ID_RE.test(String(skillId ?? ""))) throw new TypeError("valid skillId is required");
+    if (typeof this.securityStore.revoke !== "function") throw new TypeError("Security store does not support revocation");
     const security = await this.securityStore.revoke(skillId, reason);
     let registryDisabled = false;
     try { await this.registry.disable(skillId); registryDisabled = true; } catch { /* persistent deny state remains authoritative */ }
@@ -102,6 +100,8 @@ export class SkillLifecycleController {
     if (!ID_RE.test(String(skillId ?? "")) || reviewed !== true) {
       throw new Error("Explicit human security review is required");
     }
+    if (typeof this.registry.verify !== "function" || typeof this.registry.evaluate !== "function" ||
+        typeof this.securityStore.clearAfterReview !== "function") throw new TypeError("Registry or security store does not support reviewed restoration");
     const integrity = await this.registry.verify(skillId);
     if (!integrity.valid) throw new Error("Skill integrity verification failed; restore is blocked");
     const evaluation = await this.registry.evaluate(skillId);
