@@ -593,3 +593,50 @@ test("aborted worker leaves its task profile recoverable instead of marking it f
   assert.equal(store.getTask("research", "abort-recover").status, "running");
   assert.equal(store.listMemory("research").some((entry) => entry.type === "task.failed"), false);
 });
+
+
+test("D1 heartbeat extends only an unexpired lease owned by the requesting runner", async () => {
+  const statements = [];
+  const row = {
+    task_id: "heartbeat-1", worker_id: "research", task_json: "{}",
+    result_json: null, status: "running", priority: 0, attempt_count: 1,
+    max_attempts: 3, lease_owner: "runner-current",
+    lease_expires_at: new Date(Date.now() + 60000).toISOString(),
+    last_error_json: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+  };
+  const db = {
+    prepare(sql) {
+      const statement = {
+        sql, values: [],
+        bind(...values) { this.values = values; return this; },
+        run: async () => ({ meta: { changes: 1 } }),
+        first: async () => row
+      };
+      statements.push(statement);
+      return statement;
+    },
+    async batch() { return []; }
+  };
+  const { D1TaskQueue } = await import("../src/d1-task-queue.js");
+  const queue = new D1TaskQueue(db);
+  const renewed = await queue.heartbeat("heartbeat-1", "runner-current", 30000);
+  assert.equal(renewed.leaseOwner, "runner-current");
+  assert.match(statements[0].sql, /status='running' AND lease_owner=\? AND lease_expires_at > \?/);
+  assert.deepEqual(statements[0].values.slice(2, 4), ["heartbeat-1", "runner-current"]);
+});
+
+test("D1 heartbeat rejects an expired lease or a different runner owner", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        sql, bind() { return this; },
+        run: async () => ({ meta: { changes: 0 } }),
+        first: async () => null
+      };
+    },
+    async batch() { return []; }
+  };
+  const { D1TaskQueue } = await import("../src/d1-task-queue.js");
+  const queue = new D1TaskQueue(db);
+  await assert.rejects(() => queue.heartbeat("heartbeat-stale", "old-runner", 30000), /missing, expired, or owned/);
+});
