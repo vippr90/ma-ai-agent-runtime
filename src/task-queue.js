@@ -6,9 +6,11 @@ export class InMemoryTaskQueue {
   #items = new Map();
   #sequence = 0;
 
-  constructor({ maxItems = 500 } = {}) {
+  constructor({ maxItems = 500, maxTaskBytes = 32 * 1024 } = {}) {
     if (!Number.isInteger(maxItems) || maxItems < 1) throw new TypeError("maxItems must be positive");
+    if (!Number.isInteger(maxTaskBytes) || maxTaskBytes < 1) throw new TypeError("maxTaskBytes must be positive");
     this.maxItems = maxItems;
+    this.maxTaskBytes = maxTaskBytes;
   }
 
   enqueue({ taskId, worker, task, maxAttempts = 3 } = {}) {
@@ -16,6 +18,7 @@ export class InMemoryTaskQueue {
     if (typeof worker !== "string" || !worker.trim()) throw new TypeError("worker is required");
     if (this.#items.has(taskId)) throw new TypeError(`Duplicate taskId: ${taskId}`);
     if (this.#items.size >= this.maxItems) throw new Error("Task queue capacity reached");
+    if (new TextEncoder().encode(JSON.stringify(task)).byteLength > this.maxTaskBytes) throw new TypeError("Queued task exceeds configured size limit");
     if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10) throw new TypeError("maxAttempts must be 1-10");
     const item = {
       taskId, worker, task: structuredClone(task), status: "queued",
