@@ -108,11 +108,23 @@ export class SkillLifecycleController {
     }
     if (typeof this.registry.verify !== "function" || typeof this.registry.evaluate !== "function" ||
         typeof this.securityStore.clearAfterReview !== "function") throw new TypeError("Registry or security store does not support reviewed restoration");
+    if (typeof this.securityStore.get !== "function") {
+      throw new TypeError("Security store must support versioned state reads for guarded restoration");
+    }
+    // Capture the state generation before review work. Any concurrent
+    // quarantine/revoke increments it, so the final clear uses compare-and-swap.
+    const priorState = await this.securityStore.get(skillId);
+    if (!priorState || !["quarantined", "revoked"].includes(priorState.status) ||
+        !Number.isSafeInteger(priorState.revision) || priorState.revision < 0) {
+      throw new Error("Skill is not in a valid blocked state for reviewed restoration");
+    }
     const integrity = await this.registry.verify(skillId);
     if (!integrity.valid) throw new Error("Skill integrity verification failed; restore is blocked");
     const evaluation = await this.registry.evaluate(skillId);
     if (evaluation.verdict === "blocked") throw new Error("Static security evaluation blocks restoration");
-    const security = await this.securityStore.clearAfterReview(skillId, { reviewed: true });
+    const security = await this.securityStore.clearAfterReview(skillId, {
+      reviewed: true, expectedRevision: priorState.revision
+    });
     // Deliberately do not enable or trust the Skill. A separate explicit
     // enable call with the reviewed digest is still required.
     return Object.freeze({
