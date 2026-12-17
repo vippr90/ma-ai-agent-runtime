@@ -1,3 +1,7 @@
+import { D1TaskQueue } from "../../src/d1-task-queue.js";
+import { D1WorkforceRunner } from "../../src/d1-workforce-runner.js";
+import { createCloudWorkforce, normalizeWorkforceTask } from "./workforce.js";
+
 const TASK_TYPES = new Set(["health_check", "github_search"]);
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -130,6 +134,28 @@ async function handleApi(request, env) {
   }
   if (!isAuthorized(request, env.MA_ADMIN_TOKEN)) return json({ error: "Unauthorized" }, 401);
 
+  if (path === "/api/workforce/tasks" && request.method === "GET") {
+    if (env.MA_WORKFORCE_ENABLED !== "true") return json({ error: "Workforce is not enabled" }, 503);
+    const queue = new D1TaskQueue(env.DB);
+    const status = url.searchParams.get("status") || null;
+    const tasks = await queue.list({ status, limit: 100 });
+    return json({ tasks });
+  }
+
+  if (path === "/api/workforce/tasks" && request.method === "POST") {
+    if (env.MA_WORKFORCE_ENABLED !== "true") return json({ error: "Workforce is not enabled" }, 503);
+    if (!env.GROQ_API_KEY) return json({ error: "Model provider secret is not configured" }, 503);
+    const parsed = await readJsonLimited(request);
+    if (parsed.error) return json({ error: parsed.error }, parsed.status);
+    const normalized = normalizeWorkforceTask(parsed.body);
+    if (normalized.error) return json({ error: normalized.error }, 400);
+    const { queue } = await createCloudWorkforce(env);
+    const taskId = uuid();
+    const item = await queue.enqueue({ taskId, worker: normalized.value.worker, task: normalized.value.task });
+    await recordEvent(env, "workforce.task.queued", JSON.stringify({ taskId, worker: normalized.value.worker }));
+    return json({ task: item }, 202);
+  }
+
   if (path === "/api/tasks" && request.method === "GET") {
     const result = await env.DB.prepare(
       "SELECT id, title, description, status, payload_json, result_json, attempt_count, max_attempts, last_error, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 100"
@@ -205,6 +231,24 @@ export default {
     }
   },
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(recordEvent(env, "scheduler.heartbeat", controller.cron));
+    ctx.waitUntil((async () => {
+      await recordEvent(env, "scheduler.heartbeat", controller.cron);
+      if (env.MA_WORKFORCE_ENABLED !== "true") return;
+      if (!env.GROQ_API_KEY) {
+        await recordEvent(env, "workforce.skipped", "Groq API secret is not configured");
+        return;
+      }
+      const { queue, workforce } = await createCloudWorkforce(env);
+      const runners = Array.from({ length: 3 }, () =>
+        new D1WorkforceRunner({ queue, workforce, owner: uuid(), leaseMs: 240000 })
+      );
+      const results = await Promise.all(runners.map((runner) => runner.runOne()));
+      await recordEvent(env, "workforce.batch", JSON.stringify(results.map((result) => ({
+        status: result.status, taskId: result.taskId ?? null
+      }))));
+    })().catch(async (error) => {
+      console.error("MA Workforce scheduled run failed", error);
+      try { await recordEvent(env, "workforce.error", String(error?.message ?? error)); } catch {}
+    }));
   }
 };
