@@ -97,3 +97,56 @@ test("blocked static evaluation prevents restore", async () => {
   const { controller } = fixture({ registry: { evaluate: async () => ({ verdict: "blocked" }) } });
   await assert.rejects(controller.restoreAfterReview("ma.demo", { reviewed: true }), /blocks restoration/);
 });
+
+
+test("authorization rechecks persistent quarantine after a slow Registry load", async () => {
+  let blocked = false;
+  let releaseLoad;
+  const loadGate = new Promise(resolve => { releaseLoad = resolve; });
+  const { controller } = fixture({
+    securityStore: { isBlocked: async () => blocked },
+    registry: { loadEnabled: async () => {
+      await loadGate;
+      return { id: "ma.demo", digest, enabled: true, trusted: true, capabilities: ["research.read"] };
+    } }
+  });
+  const pending = controller.authorize({ skillId: "ma.demo", workerRole: "research", toolName: "search" });
+  await Promise.resolve();
+  blocked = true; // A separate request persisted quarantine while Registry was loading.
+  releaseLoad();
+  assert.equal(await pending, false);
+});
+
+test("security store read failure denies authorization even when monitor is unavailable", async () => {
+  const { controller } = fixture({
+    securityStore: { isBlocked: async () => { throw new Error("D1 unavailable"); } },
+    monitor: { recordViolation: async () => { throw new Error("monitor unavailable"); } }
+  });
+  assert.equal(await controller.authorize({ skillId: "ma.demo", workerRole: "research", toolName: "search" }), false);
+});
+
+test("revocation remains authoritative when Registry disable fails", async () => {
+  const blocked = new Set();
+  const order = [];
+  const { controller } = fixture({
+    securityStore: {
+      isBlocked: async id => blocked.has(id),
+      revoke: async id => { order.push("persist"); blocked.add(id); return { skillId: id, status: "revoked" }; }
+    },
+    registry: { disable: async () => { order.push("disable"); throw new Error("Registry offline"); } }
+  });
+  const result = await controller.revoke("ma.demo");
+  assert.deepEqual(order, ["persist", "disable"]);
+  assert.equal(result.registryDisabled, false);
+  assert.equal(await controller.authorize({ skillId: "ma.demo", workerRole: "research", toolName: "search" }), false);
+});
+
+test("restore refuses a changed digest even after human review", async () => {
+  const { controller } = fixture({
+    registry: { verify: async () => ({ valid: false, actual: "f".repeat(64) }) }
+  });
+  await assert.rejects(
+    controller.restoreAfterReview("ma.demo", { reviewed: true }),
+    /integrity verification failed/
+  );
+});
