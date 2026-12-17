@@ -84,12 +84,15 @@ test("duplicate tool names are rejected", () => {
 test("the same task cannot execute concurrently under one task ID", async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  const tools = new ToolRegistry().register({
-    name: "slow",
-    execute: async () => { await gate; return "done"; }
-  });
+  let laterCalls = 0;
+  const tools = new ToolRegistry()
+    .register({ name: "slow", execute: async () => { await gate; return "done"; } })
+    .register({ name: "later", execute: () => { laterCalls += 1; return "unexpected"; } });
   const runtime = new AgentRuntime({ tools, policy: new PolicyEngine({ mode: "open" }) });
-  const first = runtime.run({ taskId: "t-concurrent", steps: [{ tool: "slow" }] });
+  const first = runtime.run({
+    taskId: "t-concurrent",
+    steps: [{ tool: "slow" }, { tool: "later" }]
+  });
   await assert.rejects(
     () => runtime.run({ taskId: "t-concurrent", steps: [{ tool: "slow" }] }),
     /already active/
@@ -99,6 +102,7 @@ test("the same task cannot execute concurrently under one task ID", async () => 
   const cancelled = await first;
   assert.equal(cancelled.status, "cancelled");
   assert.equal(cancelled.results.length, 1, "an uncooperative in-flight tool may finish, but no later step may start");
+  assert.equal(laterCalls, 0);
 });
 
 test("an approval cannot be resumed or cancelled concurrently", async () => {
