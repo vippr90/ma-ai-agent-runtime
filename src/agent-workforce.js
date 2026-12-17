@@ -57,14 +57,15 @@ export class AgentWorkforce {
       return { status: "busy", taskId, worker, reason: "worker concurrency limit reached" };
     }
 
-    // Each specialist sees only its own memory and task history.
-    const memory = await this.store.listMemory?.(worker, { limit: 20 }) ?? [];
-    const priorTask = await this.store.getTask?.(worker, taskId) ?? null;
-    if (priorTask && !(resume && ["failed", "running"].includes(priorTask.status))) {
-      return { status: "duplicate", taskId, worker, reason: "taskId already exists in this worker profile" };
-    }
+    // Reserve capacity before any asynchronous storage read to prevent oversubscription races.
     this.#active.set(worker, this.#active.get(worker) + 1);
     try {
+      // Each specialist sees only its own memory and task history.
+      const memory = await this.store.listMemory?.(worker, { limit: 20 }) ?? [];
+      const priorTask = await this.store.getTask?.(worker, taskId) ?? null;
+      if (priorTask && !(resume && ["failed", "running"].includes(priorTask.status))) {
+        return { status: "duplicate", taskId, worker, reason: "taskId already exists in this worker profile" };
+      }
       await this.store.saveTask?.(worker, taskId, { status: "running", task: structuredClone(task), startedAt: new Date().toISOString() });
       await this.store.appendMemory(worker, { type: "task.started", taskId });
       const result = await specialist.execute(structuredClone(task), {
