@@ -15,7 +15,7 @@ test("memory normalization rejects invalid input and applies safe defaults", () 
   assert.match(normalizeMemoryRequest({ content: " " }).error, /required/);
   assert.match(normalizeMemoryRequest({ content: "x".repeat(10001) }).error, /10000/);
   assert.deepEqual(normalizeMemoryRequest({ content: " note " }).value, { content: "note", category: "general" });
-  assert.equal(normalizeMemoryRequest({ content: "note", category: "bad\\ncategory" }).status, 400);
+  assert.equal(normalizeMemoryRequest({ content: "note", category: "bad" + String.fromCharCode(10) + "category" }).status, 400);
 });
 
 function createMemoryTestEnv() {
