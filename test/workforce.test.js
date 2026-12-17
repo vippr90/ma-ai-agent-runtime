@@ -267,7 +267,7 @@ test("durable runner defers busy workers without consuming a retry", async () =>
 test("cloud workforce task intake allows only named safe specialist queues", async () => {
   const { normalizeWorkforceTask } = await import("../workers/ma-cloud-workspace/workforce.js");
   assert.deepEqual(normalizeWorkforceTask({ worker: "research", prompt: "Find evidence" }).value, {
-    worker: "research", task: { prompt: "Find evidence" }
+    worker: "research", task: { prompt: "Find evidence" }, idempotencyKey: null
   });
   assert.match(normalizeWorkforceTask({ worker: "root", prompt: "run commands" }).error, /worker must be one of/);
   assert.match(normalizeWorkforceTask({ worker: "data", prompt: " " }).error, /prompt is required/);
