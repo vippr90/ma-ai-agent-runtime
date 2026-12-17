@@ -2,16 +2,12 @@
  * Durable lease queue for Cloudflare D1.
  * Claiming is a single conditional UPDATE, so concurrent runners cannot own one task.
  */
+import { canonicalJson } from "./json.js";
 const required = (value, label) => {
   if (typeof value !== "string" || !value.trim()) throw new TypeError(`${label} is required`);
   return value.trim();
 };
 const isoNow = () => new Date().toISOString();
-const canonicalJson = (value) => {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
-  return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
-};
 const decode = (row) => row ? ({
   taskId: row.task_id, worker: row.worker_id, task: JSON.parse(row.task_json), result: row.result_json ? JSON.parse(row.result_json) : null,
   status: row.status, priority: row.priority, attempts: row.attempt_count,
