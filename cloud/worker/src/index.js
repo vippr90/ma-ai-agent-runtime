@@ -6,7 +6,9 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 });
 const now = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
+const DEFAULT_CF_MODEL = "@cf/zai-org/glm-4.7-flash";
 const PROVIDER_CATALOG = Object.freeze({
+  "cloudflare-ai": { type: "cloudflare-workers-ai" },
   openai:     { type: "openai-compatible", baseUrl: "https://api.openai.com/v1", key: "OPENAI_API_KEY" },
   groq:       { type: "openai-compatible", baseUrl: "https://api.groq.com/openai/v1", key: "GROQ_API_KEY" },
   deepseek:   { type: "openai-compatible", baseUrl: "https://api.deepseek.com/v1", key: "DEEPSEEK_API_KEY" },
@@ -27,7 +29,11 @@ async function recordEvent(env, type, detail = "") {
 }
 function providerConfig(env) {
   let requested = [];
-  try { requested = JSON.parse(env.MA_MIN_PROVIDER_CONFIG || "[]"); } catch { throw new Error("Invalid MA_MIN_PROVIDER_CONFIG"); }
+  try {
+    requested = JSON.parse(env.MA_MIN_PROVIDER_CONFIG || JSON.stringify([
+      { id: "cloudflare-ai", model: DEFAULT_CF_MODEL, enabled: true }
+    ]));
+  } catch { throw new Error("Invalid MA_MIN_PROVIDER_CONFIG"); }
   if (!Array.isArray(requested) || requested.length > 7) throw new Error("MA_MIN_PROVIDER_CONFIG must be an array of at most 7 providers");
   const seen = new Set();
   return requested.filter(item => item && item.enabled !== false).map(item => {
@@ -35,8 +41,13 @@ function providerConfig(env) {
     if (!spec || seen.has(item.id)) throw new Error("Unknown or duplicate provider configuration");
     seen.add(item.id);
     if (typeof item.model !== "string" || !item.model.trim() || item.model.length > 160) throw new Error("Each provider requires a valid model");
-    const apiKey = env[spec.key];
-    return { id: item.id, type: spec.type, baseUrl: spec.baseUrl, model: item.model.trim(), apiKey, configured: Boolean(apiKey) };
+    const isCloudflare = item.id === "cloudflare-ai";
+    const apiKey = spec.key ? env[spec.key] : undefined;
+    return {
+      id: item.id, type: spec.type, baseUrl: spec.baseUrl, model: item.model.trim(),
+      apiKey, ai: isCloudflare ? env.AI : undefined,
+      configured: isCloudflare ? Boolean(env.AI?.run) : Boolean(apiKey)
+    };
   });
 }
 function buildNetwork(config) {
@@ -44,7 +55,7 @@ function buildNetwork(config) {
   for (const provider of config.filter(item => item.configured)) {
     network.register(new AIProviderClient({
       id: provider.id, type: provider.type, baseUrl: provider.baseUrl, model: provider.model,
-      apiKey: provider.apiKey, timeoutMs: 25_000
+      apiKey: provider.apiKey, ai: provider.ai, timeoutMs: 25_000
     }));
   }
   return network;
@@ -83,7 +94,8 @@ async function handleApi(request, env) {
     try {
       const result = await network.consult({
         prompt, providers: selected, minResponses,
-        system: typeof body.system === "string" ? body.system.slice(0, 3000) : "You are an independent AI analyst. Give a concise, evidence-aware response."
+        system: typeof body.system === "string" ? body.system.slice(0, 3000) : "You are an independent AI analyst. Give a concise, evidence-aware response.",
+        maxTokens: Number.isInteger(body.maxTokens) ? Math.min(1024, Math.max(64, body.maxTokens)) : 512
       });
       const resultJson = JSON.stringify(result);
       await env.DB.prepare("INSERT INTO ai_runs (id, prompt_hash, status, requested, succeeded, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
