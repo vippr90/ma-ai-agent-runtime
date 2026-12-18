@@ -8,38 +8,26 @@ function normalizeModuleUrl(value) {
   if (typeof value !== "string" || value.length === 0) {
     throw new TypeError("evaluatorModule must be an absolute path or file URL");
   }
-  if (value.startsWith("file:")) {
-    const url = new URL(value);
-    if (url.protocol !== "file:") throw new TypeError("evaluatorModule must use file: URL");
-    return url.href;
-  }
+  if (value.startsWith("file:")) return new URL(value).href;
   if (!isAbsolute(value)) throw new TypeError("evaluatorModule must be an absolute path or file URL");
   return pathToFileURL(resolve(value)).href;
 }
 
-/**
- * Runs a trusted evaluator module in a fresh, killable Node.js child process.
- * This provides process isolation and termination, not an OS security sandbox.
- */
+/** Runs a trusted evaluator in a fresh killable Node.js process; not an OS sandbox. */
 export class NodeChildProcessExecutor {
-  constructor({
-    evaluatorModule,
-    timeoutMs = 1000,
-    maxInputBytes = 64 * 1024,
-    maxOutputBytes = 64 * 1024,
-    nodeOptions = []
-  } = {}) {
+  constructor({ evaluatorModule, timeoutMs = 1000, maxInputBytes = 64 * 1024, maxOutputBytes = 64 * 1024, env = {} } = {}) {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1) throw new TypeError("timeoutMs must be a positive integer");
     if (!Number.isInteger(maxInputBytes) || maxInputBytes < 1) throw new TypeError("maxInputBytes must be a positive integer");
     if (!Number.isInteger(maxOutputBytes) || maxOutputBytes < 1) throw new TypeError("maxOutputBytes must be a positive integer");
-    if (!Array.isArray(nodeOptions) || nodeOptions.some(option => typeof option !== "string")) {
-      throw new TypeError("nodeOptions must be an array of strings");
+    if (!env || typeof env !== "object" || Array.isArray(env) ||
+        Object.entries(env).some(([key, value]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== "string")) {
+      throw new TypeError("env must be an object of string environment values");
     }
     this.evaluatorUrl = normalizeModuleUrl(evaluatorModule);
     this.timeoutMs = timeoutMs;
     this.maxInputBytes = maxInputBytes;
     this.maxOutputBytes = maxOutputBytes;
-    this.nodeOptions = [...nodeOptions];
+    this.env = { ...env };
   }
 
   evaluate(payload, { signal } = {}) {
@@ -53,8 +41,13 @@ export class NodeChildProcessExecutor {
     if (signal?.aborted) return Promise.reject(new Error("Policy evaluation aborted"));
 
     return new Promise((resolveResult, rejectResult) => {
+      // Do not inherit application secrets or the full parent environment.
+      const platformEnv = process.platform === "win32"
+        ? Object.fromEntries(["SYSTEMROOT", "WINDIR", "TEMP", "TMP"].filter(key => process.env[key]).map(key => [key, process.env[key]]))
+        : {};
       const child = fork(CHILD_ENTRY, [this.evaluatorUrl], {
-        execArgv: this.nodeOptions,
+        env: { ...platformEnv, ...this.env },
+        execArgv: [],
         stdio: ["ignore", "ignore", "ignore", "ipc"],
         serialization: "json",
         windowsHide: true
