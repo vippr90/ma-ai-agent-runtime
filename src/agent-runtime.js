@@ -73,6 +73,43 @@ export class AgentRuntime {
     return true;
   }
 
+  /**
+   * Resolve an interrupted side effect only after an operator has checked the
+   * external system. This is an explicit assertion, not cryptographic proof.
+   * outcome="applied" records the supplied result and advances; "not_applied"
+   * authorizes a retry of the uncertain step after recording the evidence.
+   */
+  async reconcile(taskId, { outcome, evidence, output } = {}) {
+    if (typeof taskId !== "string" || !taskId.trim()) throw new TypeError("taskId is required");
+    if (!this.store) throw new TypeError("reconciliation requires a durable task store");
+    if (!(["applied", "not_applied"].includes(outcome))) throw new TypeError("outcome must be applied or not_applied");
+    if (typeof evidence !== "string" || evidence.trim().length < 10) {
+      throw new TypeError("evidence must describe the external-state check (at least 10 characters)");
+    }
+    const state = await this.store.load(taskId);
+    if (!state || state.status !== "interrupted" || state.executionState !== "uncertain") {
+      throw new TypeError("Task is not awaiting interrupted-execution reconciliation");
+    }
+    const index = state.currentStep;
+    if (!Number.isInteger(index) || index < 0 || index >= state.steps.length) {
+      throw new Error("Interrupted task has no valid current step");
+    }
+    const step = state.steps[index];
+    const tool = this.tools.get(step.tool);
+    this.#emit(state, { type: "task.reconciled", step: index + 1, tool: tool.name, outcome, evidence: evidence.trim() });
+    if (outcome === "applied") {
+      state.results.push({ step: index + 1, tool: tool.name, output });
+      state.index = index + 1;
+    } else {
+      state.index = index;
+    }
+    state.status = "running";
+    state.executionState = "idle";
+    state.currentStep = null;
+    await this.#persist(state);
+    return this.#continue(state);
+  }
+
   #emit(state, event) {
     const record = Object.freeze({ timestamp: now(), taskId: state.taskId, ...event });
     state.audit.push(record);
