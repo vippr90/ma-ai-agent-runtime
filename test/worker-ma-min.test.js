@@ -288,3 +288,42 @@ test("Agent can execute a bounded multi-step context skill through the Tool Gate
   assert.equal(body.usage.dailyCount, 2);
   assert.equal(db.usage.get(agent.id + ":" + new Date().toISOString().slice(0, 10)), 2);
 });
+
+
+test("MA Core proxies PhoneBridge commands only for administrators using a pinned Cloud URL", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url, options });
+    if (String(url).endsWith("/v1/admin/devices")) return new Response(JSON.stringify({ devices: [{ id: "phone-1" }] }), { status: 200 });
+    return new Response(JSON.stringify({ command: { id: "cmd-1", status: "awaiting_approval" } }), { status: 201 });
+  };
+  try {
+    const env = { MA_ADMIN_TOKEN: "admin-token", MA_PHONE_BRIDGE_ADMIN_TOKEN: "bridge-admin-secret", DB: fakeDb() };
+    const devices = await worker.fetch(request("/api/phone-bridge/devices"), env);
+    assert.equal(devices.status, 200);
+    assert.equal((await devices.json()).devices[0].id, "phone-1");
+    const created = await worker.fetch(request("/api/phone-bridge/commands", "POST", {
+      deviceId: "phone-1", action: "back", payload: {}, approved: true
+    }), env);
+    assert.equal(created.status, 201);
+    assert.equal((await created.json()).command.status, "awaiting_approval");
+    assert.equal(calls[0].url, "https://ma-phone-bridge.vippr90.workers.dev/v1/admin/devices");
+    assert.equal(calls[1].url, "https://ma-phone-bridge.vippr90.workers.dev/v1/commands");
+    assert.equal(calls.every(call => call.options.headers.authorization === "Bearer bridge-admin-secret"), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("MA Core agent credentials cannot proxy phone control commands", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", MA_PHONE_BRIDGE_ADMIN_TOKEN: "bridge-secret", DB: db };
+  const agent = await registerAgent(env, "phone-worker", "worker");
+  const created = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id }), env);
+  const { token } = await created.json();
+  const response = await worker.fetch(new Request("https://ma.example/api/phone-bridge/commands", {
+    method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ deviceId: "phone-1", action: "home", payload: {} })
+  }), env);
+  assert.equal(response.status, 403);
+});

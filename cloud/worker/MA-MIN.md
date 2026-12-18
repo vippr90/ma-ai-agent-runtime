@@ -212,3 +212,17 @@ Migration: `0005_task_lease_fencing.sql`.
 - Completed steps remain persisted and are skipped on recovery; a step left in `running` by a crashed invocation is eligible for retry under the newly claimed lease.
 - Final task status is committed only by the current lease owner. A stale invocation returns `lease_lost` and cannot finalize the task.
 - This provides at-least-once execution for an interrupted in-flight AI call: an AI request may be repeated if the process crashes after the provider responds but before its output is committed. External side effects must therefore remain idempotent or require a separate approval gate.
+
+
+## MA PhoneBridge Cloud integration (ADB-free)
+
+The MA Core Worker now exposes an administrator-only proxy to the dedicated MA-PhoneBridge Cloud Worker. It uses a fixed upstream URL and the Worker secret `MA_PHONE_BRIDGE_ADMIN_TOKEN`; no caller-supplied URL or phone credential is accepted.
+
+- `GET /api/phone-bridge/health` — public-service health through the MA Core Worker; admin authentication is still required by the MA Core API.
+- `GET /api/phone-bridge/devices` — administrator-only device inventory.
+- `POST /api/phone-bridge/commands` — administrator-only command request; the PhoneBridge Worker always stores it as `awaiting_approval`.
+- MA Core Agent credentials cannot access these routes.
+- The PhoneBridge Worker has a separate `MA_PHONE_BRIDGE_APPROVAL_TOKEN` used only by the human review page at `/approval`. MA Core cannot approve its own commands.
+- No ADB, USB debugging, Wireless Debugging, PC relay, or inbound phone connection is used.
+
+The MA Core proxy is staged on the PhoneBridge feature branch and must pass CI before deployment. Physical-device enrollment and end-to-end command validation remain separate acceptance gates.
