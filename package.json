@@ -4,7 +4,10 @@
   "description": "A provider-neutral, policy-governed runtime for tool-using AI agents.",
   "type": "module",
   "main": "./src/index.js",
-  "exports": { ".": "./src/index.js" },
+  "exports": {
+    ".": "./src/index.js",
+    "./node-child-process-executor": "./src/node-child-process-executor.js"
+  },
   "scripts": { "test": "node --test", "example": "node examples/basic-agent.js" },
   "engines": { "node": ">=20" },
   "license": "MIT",
