@@ -9,6 +9,10 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 const now = () => new Date().toISOString();
+async function phoneBridgeFetch(env, path, init = {}) {
+  if (!env.PHONE_BRIDGE) throw new Error("PHONE_BRIDGE_SERVICE_BINDING_MISSING");
+  return env.PHONE_BRIDGE.fetch(new Request("https://phone-bridge.internal" + path, init));
+}
 const id = () => crypto.randomUUID();
 const DEFAULT_CF_MODEL = "@cf/zai-org/glm-4.7-flash";
 const DEFAULT_CF_GEMMA_MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -238,14 +242,14 @@ async function handleApi(request, env) {
 
   if (path.startsWith("/api/phone-bridge/") && !isAdmin) return json({ error: "Admin authorization required" }, 403);
   if (path === "/api/phone-bridge/health" && request.method === "GET") {
-    const response = await fetch("https://ma-phone-bridge.vippr90.workers.dev/v1/health");
+    const response = await phoneBridgeFetch(env, "/v1/health");
     const data = await response.json().catch(() => ({}));
     if (!response.ok) return json({ error: "PHONE_BRIDGE_UNAVAILABLE", upstreamStatus: response.status, details: data.error || "Non-JSON upstream response" }, 502);
     return json(data);
   }
   if (path === "/api/phone-bridge/devices" && request.method === "GET") {
     if (!env.MA_PHONE_BRIDGE_ADMIN_TOKEN) return json({ error: "PHONE_BRIDGE_NOT_CONFIGURED" }, 503);
-    const response = await fetch("https://ma-phone-bridge.vippr90.workers.dev/v1/admin/devices", {
+    const response = await phoneBridgeFetch(env, "/v1/admin/devices", {
       headers: { authorization: "Bearer " + env.MA_PHONE_BRIDGE_ADMIN_TOKEN }
     });
     const data = await response.json().catch(() => ({}));
@@ -256,7 +260,7 @@ async function handleApi(request, env) {
     if (!env.MA_PHONE_BRIDGE_ADMIN_TOKEN) return json({ error: "PHONE_BRIDGE_NOT_CONFIGURED" }, 503);
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
-    const response = await fetch("https://ma-phone-bridge.vippr90.workers.dev/v1/commands", {
+    const response = await phoneBridgeFetch(env, "/v1/commands", {
       method: "POST",
       headers: { authorization: "Bearer " + env.MA_PHONE_BRIDGE_ADMIN_TOKEN, "content-type": "application/json" },
       body: JSON.stringify(body)
