@@ -57,7 +57,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             lineTo((x2 * metrics.widthPixels).toFloat(), (y2 * metrics.heightPixels).toFloat())
         }
         val latch = CountDownLatch(1)
-        var result = false
+        var completed = false
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, duration.coerceIn(80, 2000))).build()
         result = dispatchGesture(gesture, object : GestureResultCallback() {
