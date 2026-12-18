@@ -24,21 +24,28 @@ class MainActivity : Activity() {
             setPadding(32, 32, 32, 32)
         }
         endpoint = EditText(this).apply {
-            hint = "https://your-worker.workers.dev"
-            setText(getSharedPreferences("ma_phone_agent", MODE_PRIVATE).getString("endpoint", ""))
+            hint = "Cloud endpoint"
+            setText(getSharedPreferences("ma_phone_agent", MODE_PRIVATE).getString("endpoint", "https://ma-phone-bridge.vippr90.workers.dev"))
         }
         deviceName = EditText(this).apply { hint = "Device name"; setText(android.os.Build.MODEL) }
-        pairingSecret = EditText(this).apply { hint = "One-time pairing secret" }
+        pairingSecret = EditText(this).apply {
+            hint = "One-time pairing secret"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
         status = TextView(this).apply {
             text = "1. Enroll this phone. 2. Enable MA accessibility service in Android Settings. 3. Start Agent."
         }
         val enroll = Button(this).apply { text = "Enroll phone" }
         val start = Button(this).apply { text = "Start cloud agent" }
+        val accessibility = Button(this).apply { text = "Open Accessibility settings" }
         val stop = Button(this).apply { text = "Stop cloud agent" }
-        listOf(endpoint, deviceName, pairingSecret, enroll, start, stop, status).forEach(layout::addView)
+        listOf(endpoint, deviceName, pairingSecret, enroll, accessibility, start, stop, status).forEach(layout::addView)
         setContentView(layout)
 
         enroll.setOnClickListener { enroll() }
+        accessibility.setOnClickListener {
+            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
         start.setOnClickListener {
             if (SecureTokenStore.read(this).isNullOrBlank()) {
                 status.text = "Enroll this phone first."
