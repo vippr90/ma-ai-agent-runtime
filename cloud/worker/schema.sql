@@ -9,7 +9,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-
 CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 
@@ -19,7 +18,6 @@ CREATE TABLE IF NOT EXISTS memory (
   content TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
-
 CREATE INDEX IF NOT EXISTS idx_memory_created_at ON memory(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_memory_category ON memory(category);
 
@@ -29,5 +27,15 @@ CREATE TABLE IF NOT EXISTS events (
   detail TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
-
 CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_runs (
+  id TEXT PRIMARY KEY,
+  prompt_hash TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('complete', 'partial', 'failed')),
+  requested INTEGER NOT NULL,
+  succeeded INTEGER NOT NULL,
+  result_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_runs_created_at ON ai_runs(created_at DESC);
