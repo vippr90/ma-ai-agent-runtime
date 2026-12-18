@@ -77,3 +77,26 @@ Admin endpoints (require the existing `MA_ADMIN_TOKEN`):
 New agent tokens use the `ma_live_<uuid>.<secret>` format. The full token is returned only once. Expiration must be between 1 and 365 days (default 30). A credential with insufficient scope receives HTTP 403; expired, revoked or invalid credentials receive HTTP 401. Every creation and revocation writes an audit event. Agent credentials cannot access admin-only task, memory, run-history, or credential-management routes.
 
 The existing `MA_ADMIN_TOKEN` remains the root administrative credential and is not replaced by agent tokens.
+
+## MA Agent Registry & Permission Supervisor
+
+Register every worker before issuing it a credential. Agent roles are policy templates, not model identities:
+
+| Role | Default daily request cap | Granted scopes |
+| --- | ---: | --- |
+| supervisor | 100 | `ai:consult`, `ai:providers:read` |
+| researcher | 60 | `ai:consult`, `ai:providers:read` |
+| analyst | 40 | `ai:consult` |
+| worker | 20 | `ai:consult` |
+
+The administrator can set a per-agent daily request cap from 1 to 200. These are request-count limits, not exact Cloudflare Neurons accounting; all Workers AI models still share the account-level Free allocation.
+
+Admin endpoints:
+- `POST /api/agents` — body: `{ "name": "researcher-01", "role": "researcher", "dailyLimit": 60 }`.
+- `GET /api/agents` — list agent identity, role, status, cap and granted scopes.
+- `PATCH /api/agents/<uuid>` — body: `{ "status": "suspended", "reason": "..." }`; allowed states: active, suspended, revoked. Revocation is permanent and also revokes every credential for that agent.
+- `POST /api/credentials` — now requires `agentId`; requested scopes must be a subset of that role's permissions. Example: `{ "agentId": "<registered-agent-uuid>", "scopes": ["ai:consult"], "expiresInDays": 30 }`.
+
+A credential is accepted only while both the credential and its parent agent are active. Agent consult requests consume one daily request allowance atomically. Reaching the cap returns HTTP 429. Three scope-denied attempts within ten minutes trigger automatic suspension and an audit event. An administrator can reactivate a suspended agent; a revoked agent cannot be reactivated. Existing credentials without an agent association fail closed and must be reissued after registering the agent.
+
+D1 migration: `cloud/worker/migrations/0002_agent_registry.sql`.
