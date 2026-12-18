@@ -4,15 +4,36 @@ import worker from "../cloud/worker/src/index.js";
 
 function fakeDb() {
   const writes = [];
+  const credentials = [];
   return {
-    writes,
+    writes, credentials,
     prepare(sql) {
       let values = [];
       return {
         bind(...args) { values = args; return this; },
-        async run() { writes.push({ sql, values }); return { success: true }; },
-        async first() { return null; },
-        async all() { return { results: [] }; }
+        async run() {
+          writes.push({ sql, values });
+          if (sql.includes("INSERT INTO agent_credentials")) {
+            credentials.push({ id: values[0], name: values[1], token_hash: values[2], scopes_json: values[3], created_at: values[4], expires_at: values[5], last_used_at: values[6], revoked_at: values[7] });
+          }
+          if (sql.includes("UPDATE agent_credentials SET revoked_at")) {
+            const row = credentials.find(item => item.id === values[1]);
+            if (row) row.revoked_at = values[0];
+          }
+          if (sql.includes("UPDATE agent_credentials SET last_used_at")) {
+            const row = credentials.find(item => item.id === values[1]);
+            if (row) row.last_used_at = values[0];
+          }
+          return { success: true };
+        },
+        async first() {
+          if (sql.includes("FROM agent_credentials WHERE id")) return credentials.find(item => item.id === values[0]) || null;
+          return null;
+        },
+        async all() {
+          if (sql.includes("FROM agent_credentials")) return { results: credentials.map(({ token_hash, ...item }) => item) };
+          return { results: [] };
+        }
       };
     }
   };
@@ -98,4 +119,49 @@ test("MA-MIN does not mark native Cloudflare AI models ready when binding is abs
   assert.equal(response.status, 200);
   assert.deepEqual(body.providers.map(item => item.id).sort(), ["cloudflare-ai", "cloudflare-ai-gemma"]);
   assert.equal(body.providers.every(item => item.status === "missing_credentials"), true);
+});
+
+
+test("Credential Manager creates scoped one-time tokens and never stores plaintext", async () => {
+  const db = fakeDb();
+  const env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  const response = await worker.fetch(request("/api/credentials", "POST", { name: "research-agent", scopes: ["ai:consult"], expiresInDays: 7 }), env);
+  const body = await response.json();
+  assert.equal(response.status, 201);
+  assert.match(body.token, /^ma_live_[0-9a-f-]{36}\.[0-9a-f]{64}$/);
+  assert.equal(body.credential.scopes[0], "ai:consult");
+  assert.equal(db.credentials.length, 1);
+  assert.notEqual(db.credentials[0].token_hash, body.token);
+  assert.equal(JSON.stringify(db.credentials).includes(body.token), false);
+});
+
+test("Agent credential can call only its explicitly granted MA-MIN scope", async () => {
+  const db = fakeDb();
+  const env = { MA_ADMIN_TOKEN: "admin-token", DB: db, AI: { async run(model) { return { response: model }; } } };
+  const created = await worker.fetch(request("/api/credentials", "POST", { name: "consult-only", scopes: ["ai:consult"] }), env);
+  const { token } = await created.json();
+  const agentRequest = (path, method = "GET", body) => new Request("https://ma.example" + path, {
+    method, headers: { authorization: "Bearer " + token, ...(body ? { "content-type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  const consult = await worker.fetch(agentRequest("/api/agent/ai/consult", "POST", { prompt: "test" }), env);
+  assert.equal(consult.status, 200);
+  const providers = await worker.fetch(agentRequest("/api/ai/providers"), env);
+  assert.equal(providers.status, 403);
+  const adminOnly = await worker.fetch(agentRequest("/api/tasks"), env);
+  assert.equal(adminOnly.status, 403);
+});
+
+test("Credential Manager revokes an issued agent token", async () => {
+  const db = fakeDb();
+  const env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  const created = await worker.fetch(request("/api/credentials", "POST", { name: "temporary", scopes: ["ai:consult"] }), env);
+  const body = await created.json();
+  const revoke = await worker.fetch(request("/api/credentials/" + body.credential.id, "DELETE"), env);
+  assert.equal(revoke.status, 200);
+  const agentRequest = new Request("https://ma.example/api/agent/ai/consult", {
+    method: "POST", headers: { authorization: "Bearer " + body.token, "content-type": "application/json" }, body: JSON.stringify({ prompt: "test" })
+  });
+  const rejected = await worker.fetch(agentRequest, env);
+  assert.equal(rejected.status, 401);
 });

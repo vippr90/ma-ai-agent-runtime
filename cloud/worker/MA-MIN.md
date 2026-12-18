@@ -59,3 +59,21 @@ D1 stores a SHA-256 hash of the prompt, run status, response counts and provider
 ## Operational limits
 
 The Worker caps prompts at 10,000 characters, selected providers at seven, and model output at 1,024 tokens by default (configurable from 64 to 1,024 per request). The provider catalog uses fixed HTTPS endpoints to prevent arbitrary URL/SSRF access. Cloudflare AI calls use the native binding directly and do not require external API keys.
+
+
+## MA Credential Manager
+
+The admin-token-protected credential manager issues independent agent credentials. Tokens are generated with cryptographically secure randomness, stored only as SHA-256 hashes, shown once at creation, scoped, expiring, and revocable. Never put issued tokens in source control or logs.
+
+Allowed scopes:
+- `ai:consult` — call `POST /api/agent/ai/consult`.
+- `ai:providers:read` — read `GET /api/ai/providers`.
+
+Admin endpoints (require the existing `MA_ADMIN_TOKEN`):
+- `POST /api/credentials` with `{ "name": "research-agent", "scopes": ["ai:consult"], "expiresInDays": 30 }`.
+- `GET /api/credentials` — list metadata only; no token or hash is returned.
+- `DELETE /api/credentials/<uuid>` — revoke immediately.
+
+New agent tokens use the `ma_live_<uuid>.<secret>` format. The full token is returned only once. Expiration must be between 1 and 365 days (default 30). A credential with insufficient scope receives HTTP 403; expired, revoked or invalid credentials receive HTTP 401. Every creation and revocation writes an audit event. Agent credentials cannot access admin-only task, memory, run-history, or credential-management routes.
+
+The existing `MA_ADMIN_TOKEN` remains the root administrative credential and is not replaced by agent tokens.
