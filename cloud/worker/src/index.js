@@ -136,6 +136,17 @@ async function executeTask(env, taskId) {
   const outputs = [];
   let failed = false;
   for (const step of steps) {
+    if (step.status === "completed") {
+      let savedOutput = null;
+      try { savedOutput = step.output_json ? JSON.stringify(JSON.parse(step.output_json)).slice(0, 4000) : null; } catch { savedOutput = null; }
+      outputs.push({ sequence_no: step.sequence_no, status: "completed", output: savedOutput });
+      continue;
+    }
+    if (step.status === "failed" || step.status === "blocked") {
+      outputs.push({ sequence_no: step.sequence_no, status: step.status });
+      failed = true;
+      continue;
+    }
     const deps = JSON.parse(step.depends_on_json || "[]");
     const prior = outputs.filter(item => deps.includes(item.sequence_no));
     if (prior.length !== deps.length || prior.some(item => item.status !== "completed")) {
