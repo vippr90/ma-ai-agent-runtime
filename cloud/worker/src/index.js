@@ -188,6 +188,8 @@ async function handleApi(request, env) {
       return json({ runId, status: "failed", error: error.code || "PROVIDER_FAILURE", failures, createdAt }, 502);
     }
   }
+  if (!isAdmin) return json({ error: "Insufficient scope" }, 403);
+
   if (path.startsWith("/api/ai/runs/") && request.method === "GET") {
     const runId = path.slice("/api/ai/runs/".length);
     if (!/^[0-9a-f-]{36}$/i.test(runId)) return json({ error: "Invalid run id" }, 400);
