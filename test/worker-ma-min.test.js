@@ -36,7 +36,7 @@ test("MA-MIN provider registry never exposes credentials", async () => {
 
 test("MA-MIN rejects unauthenticated calls", async () => {
   const env = { MA_ADMIN_TOKEN: "admin-token", DB: fakeDb() };
-  const response = await worker.fetch(request("/api/ai/providers", "GET", undefined, "wrong"));
+  const response = await worker.fetch(request("/api/ai/providers", "GET", undefined, "wrong"), env);
   assert.equal(response.status, 401);
 });
 
