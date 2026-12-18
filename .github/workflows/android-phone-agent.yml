@@ -29,6 +29,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Smoke test deployed cloud API
+        run: curl --fail --silent --show-error https://ma-phone-bridge.vippr90.workers.dev/v1/health | grep -q '"ok":true'
       - name: Assemble debug APK
         run: gradle --no-daemon -p android/ma-phone-agent assembleDebug
       - uses: actions/upload-artifact@v4
