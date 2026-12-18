@@ -1,0 +1,9 @@
+name = "ma-phone-bridge"
+main = "src/index.js"
+compatibility_date = "2026-12-18"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ma-phone-bridge-db"
+database_id = "7e5ba69e-7553-418c-950a-f9710e754100"
