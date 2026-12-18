@@ -19,11 +19,19 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
-        endpoint = EditText(this).apply { hint = "https://your-worker.workers.dev"; setText(getSharedPreferences("ma_phone_agent", MODE_PRIVATE).getString("endpoint", "")) }
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 32, 32, 32)
+        }
+        endpoint = EditText(this).apply {
+            hint = "https://your-worker.workers.dev"
+            setText(getSharedPreferences("ma_phone_agent", MODE_PRIVATE).getString("endpoint", ""))
+        }
         deviceName = EditText(this).apply { hint = "Device name"; setText(android.os.Build.MODEL) }
         pairingSecret = EditText(this).apply { hint = "One-time pairing secret" }
-        status = TextView(this).apply { text = "1. Enroll this phone. 2. Enable MA accessibility service in Android Settings. 3. Start Agent." }
+        status = TextView(this).apply {
+            text = "1. Enroll this phone. 2. Enable MA accessibility service in Android Settings. 3. Start Agent."
+        }
         val enroll = Button(this).apply { text = "Enroll phone" }
         val start = Button(this).apply { text = "Start cloud agent" }
         val stop = Button(this).apply { text = "Stop cloud agent" }
@@ -32,8 +40,12 @@ class MainActivity : Activity() {
 
         enroll.setOnClickListener { enroll() }
         start.setOnClickListener {
-            if (SecureTokenStore.read(this).isNullOrBlank()) { status.text = "Enroll this phone first."; return@setOnClickListener }
-            getSharedPreferences("ma_phone_agent", MODE_PRIVATE).edit().putString("endpoint", endpoint.text.toString().trim()).apply()
+            if (SecureTokenStore.read(this).isNullOrBlank()) {
+                status.text = "Enroll this phone first."
+                return@setOnClickListener
+            }
+            getSharedPreferences("ma_phone_agent", MODE_PRIVATE).edit()
+                .putString("endpoint", endpoint.text.toString().trim()).apply()
             startForegroundService(Intent(this, AgentService::class.java))
             status.text = "Agent started. Enable the accessibility service if it is not already enabled."
         }
@@ -45,20 +57,25 @@ class MainActivity : Activity() {
 
     private fun enroll() {
         val base = endpoint.text.toString().trim().trimEnd('/')
-        val secret = pairingSecret.text.toString()\n        val name = deviceName.text.toString().ifBlank { android.os.Build.MODEL }
-        if (!base.startsWith("https://") || secret.isBlank()) { status.text = "HTTPS endpoint and pairing secret are required."; return }
+        val secret = pairingSecret.text.toString()
+        val name = deviceName.text.toString().ifBlank { android.os.Build.MODEL }
+        if (!base.startsWith("https://") || secret.isBlank()) {
+            status.text = "HTTPS endpoint and pairing secret are required."
+            return
+        }
         status.text = "Enrolling…"
         Thread {
             try {
                 val connection = (URL("$base/v1/devices/enroll").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"; connectTimeout = 10000; readTimeout = 15000
+                    requestMethod = "POST"
+                    connectTimeout = 10000
+                    readTimeout = 15000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("X-MA-Pairing-Secret", secret)
                 }
                 connection.outputStream.use {
-                    it.write(JSONObject().put("name", name)
-                        .put("appVersion", "0.1.0").toString().toByteArray())
+                    it.write(JSONObject().put("name", name).put("appVersion", "0.1.0").toString().toByteArray())
                 }
                 val code = connection.responseCode
                 val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
@@ -69,7 +86,8 @@ class MainActivity : Activity() {
                 getSharedPreferences("ma_phone_agent", MODE_PRIVATE).edit().putString("endpoint", base).apply()
                 runOnUiThread {
                     pairingSecret.text.clear()
-                    status.text = "Enrolled. Device ID: " + result.getString("deviceId") + "\nEnable MA Phone Agent in Accessibility settings, then start the agent."
+                    status.text = "Enrolled. Device ID: " + result.getString("deviceId") +
+                        "\nEnable MA Phone Agent in Accessibility settings, then start the agent."
                 }
                 connection.disconnect()
             } catch (error: Exception) {
