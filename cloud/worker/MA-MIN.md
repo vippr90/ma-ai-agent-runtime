@@ -200,3 +200,15 @@ Endpoints (administrator or Supervisor for read/submission; administrator only f
 - `POST /api/skills/registry/{skillId}/{version}/review` — body `{"status":"approved|quarantined|suspended|revoked","reason":"..." }`.
 
 This is a governance gate, not an untrusted-code sandbox. Never install or execute community Skill code as part of discovery or review.
+
+
+## Task lease fencing and checkpoint recovery
+
+Migration: `0005_task_lease_fencing.sql`.
+
+- Each orchestrator claim receives a fresh, unguessable lease token stored on the parent task.
+- The lease is renewed before each step, so long multi-step tasks do not rely on a single fixed five-minute lease.
+- Every step state/output write is conditional on the parent task still holding that exact token. If a lease expires and another invocation reclaims the task, the older invocation is fenced from overwriting the newer execution's checkpoint.
+- Completed steps remain persisted and are skipped on recovery; a step left in `running` by a crashed invocation is eligible for retry under the newly claimed lease.
+- Final task status is committed only by the current lease owner. A stale invocation returns `lease_lost` and cannot finalize the task.
+- This provides at-least-once execution for an interrupted in-flight AI call: an AI request may be repeated if the process crashes after the provider responds but before its output is committed. External side effects must therefore remain idempotent or require a separate approval gate.

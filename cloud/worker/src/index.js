@@ -131,14 +131,19 @@ const ROLE_SYSTEM = Object.freeze({
 });
 async function executeTask(env, taskId) {
   const timestamp = now();
-  const claimed = await env.DB.prepare("UPDATE tasks SET status = 'running', updated_at = ?, lease_until = ? WHERE id = ? AND orchestrated = 1 AND (status = 'queued' OR (status = 'running' AND lease_until < ?)) RETURNING id, title, description, config_json")
-    .bind(timestamp, new Date(Date.now() + 5 * 60_000).toISOString(), taskId, timestamp).first();
+  const leaseToken = crypto.randomUUID();
+  const claimed = await env.DB.prepare("UPDATE tasks SET status = 'running', updated_at = ?, lease_until = ?, lease_token = ? WHERE id = ? AND orchestrated = 1 AND (status = 'queued' OR (status = 'running' AND lease_until < ?)) RETURNING id, title, description, config_json")
+    .bind(timestamp, new Date(Date.now() + 5 * 60_000).toISOString(), leaseToken, taskId, timestamp).first();
   if (!claimed) return { claimed: false };
   const stepsResult = await env.DB.prepare("SELECT id, sequence_no, agent_id, instruction, depends_on_json, status FROM task_steps WHERE task_id = ? ORDER BY sequence_no ASC").bind(taskId).all();
   const steps = stepsResult.results || [];
   const outputs = [];
   let failed = false;
   for (const step of steps) {
+    const heartbeatAt = now();
+    const heartbeat = await env.DB.prepare("UPDATE tasks SET lease_until = ?, updated_at = ? WHERE id = ? AND lease_token = ? AND status = 'running' RETURNING id")
+      .bind(new Date(Date.now() + 5 * 60_000).toISOString(), heartbeatAt, taskId, leaseToken).first();
+    if (!heartbeat) return { claimed: true, taskId, status: "lease_lost", steps: outputs };
     if (step.status === "completed") {
       let savedOutput = null;
       try { savedOutput = step.output_json ? JSON.stringify(JSON.parse(step.output_json)).slice(0, 4000) : null; } catch { savedOutput = null; }
@@ -153,14 +158,14 @@ async function executeTask(env, taskId) {
     const deps = JSON.parse(step.depends_on_json || "[]");
     const prior = outputs.filter(item => deps.includes(item.sequence_no));
     if (prior.length !== deps.length || prior.some(item => item.status !== "completed")) {
-      await env.DB.prepare("UPDATE task_steps SET status = 'blocked', error_code = 'DEPENDENCY_FAILED', updated_at = ? WHERE id = ?").bind(now(), step.id).run();
+      await env.DB.prepare("UPDATE task_steps SET status = 'blocked', error_code = 'DEPENDENCY_FAILED', updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(now(), step.id, leaseToken).run();
       outputs.push({ sequence_no: step.sequence_no, status: "blocked" });
       failed = true;
       continue;
     }
     const agent = await env.DB.prepare("SELECT id, name, role, status, daily_limit FROM agents WHERE id = ?").bind(step.agent_id).first();
     if (!agent || agent.status !== "active") {
-      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = 'AGENT_UNAVAILABLE', updated_at = ? WHERE id = ?").bind(now(), step.id).run();
+      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = 'AGENT_UNAVAILABLE', updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(now(), step.id, leaseToken).run();
       outputs.push({ sequence_no: step.sequence_no, status: "failed" });
       failed = true;
       continue;
@@ -169,12 +174,12 @@ async function executeTask(env, taskId) {
     const quota = await env.DB.prepare("INSERT INTO agent_usage (agent_id, usage_date, request_count) VALUES (?, ?, 1) ON CONFLICT(agent_id, usage_date) DO UPDATE SET request_count = request_count + 1 WHERE request_count < ? RETURNING request_count")
       .bind(agent.id, usageDate, agent.daily_limit).first();
     if (!quota) {
-      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = 'AGENT_DAILY_QUOTA', updated_at = ? WHERE id = ?").bind(now(), step.id).run();
+      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = 'AGENT_DAILY_QUOTA', updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(now(), step.id, leaseToken).run();
       outputs.push({ sequence_no: step.sequence_no, status: "failed" });
       failed = true;
       continue;
     }
-    await env.DB.prepare("UPDATE task_steps SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?").bind(now(), step.id).run();
+    await env.DB.prepare("UPDATE task_steps SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(now(), step.id, leaseToken).run();
     const config = providerConfig(env);
     const network = buildNetwork(config);
     const taskContext = [
@@ -199,11 +204,11 @@ async function executeTask(env, taskId) {
         maxTokens: 1024
       });
       const output = JSON.stringify(result).slice(0, 12000);
-      await env.DB.prepare("UPDATE task_steps SET status = 'completed', output_json = ?, error_code = NULL, updated_at = ? WHERE id = ?").bind(output, now(), step.id).run();
+      await env.DB.prepare("UPDATE task_steps SET status = 'completed', output_json = ?, error_code = NULL, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(output, now(), step.id, leaseToken).run();
       outputs.push({ sequence_no: step.sequence_no, status: "completed", output: output.slice(0, 4000) });
       await recordEvent(env, "task.step.completed", taskId + ":" + step.sequence_no);
     } catch (error) {
-      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = ?, updated_at = ? WHERE id = ?").bind(error.code || "PROVIDER_FAILURE", now(), step.id).run();
+      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = ?, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(error.code || "PROVIDER_FAILURE", now(), step.id, leaseToken).run();
       outputs.push({ sequence_no: step.sequence_no, status: "failed" });
       failed = true;
       await recordEvent(env, "task.step.failed", taskId + ":" + step.sequence_no);
@@ -211,8 +216,9 @@ async function executeTask(env, taskId) {
   }
   const finalStatus = failed ? "failed" : "completed";
   const summary = outputs.map(item => ({ sequence: item.sequence_no, status: item.status, output: item.output || null }));
-  await env.DB.prepare("UPDATE tasks SET status = ?, result_summary = ?, lease_until = NULL, updated_at = ? WHERE id = ?")
-    .bind(finalStatus, JSON.stringify(summary).slice(0, 20_000), now(), taskId).run();
+  const finalized = await env.DB.prepare("UPDATE tasks SET status = ?, result_summary = ?, lease_until = NULL, lease_token = NULL, updated_at = ? WHERE id = ? AND lease_token = ?")
+    .bind(finalStatus, JSON.stringify(summary).slice(0, 20_000), now(), taskId, leaseToken).run();
+  if (!finalized?.meta?.changes) return { claimed: true, taskId, status: "lease_lost", steps: summary };
   await recordEvent(env, "task.orchestration." + finalStatus, taskId);
   return { claimed: true, taskId, status: finalStatus, steps: summary };
 }
