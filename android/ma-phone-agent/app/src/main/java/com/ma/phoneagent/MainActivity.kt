@@ -20,7 +20,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
-        endpoint = EditText(this).apply { hint = "https://your-worker.workers.dev"; setText(getPreferences(0).getString("endpoint", "")) }
+        endpoint = EditText(this).apply { hint = "https://your-worker.workers.dev"; setText(getSharedPreferences("ma_phone_agent", MODE_PRIVATE).getString("endpoint", "")) }
         deviceName = EditText(this).apply { hint = "Device name"; setText(android.os.Build.MODEL) }
         pairingSecret = EditText(this).apply { hint = "One-time pairing secret" }
         status = TextView(this).apply { text = "1. Enroll this phone. 2. Enable MA accessibility service in Android Settings. 3. Start Agent." }
@@ -33,7 +33,7 @@ class MainActivity : Activity() {
         enroll.setOnClickListener { enroll() }
         start.setOnClickListener {
             if (SecureTokenStore.read(this).isNullOrBlank()) { status.text = "Enroll this phone first."; return@setOnClickListener }
-            getPreferences(0).edit().putString("endpoint", endpoint.text.toString().trim()).apply()
+            getSharedPreferences("ma_phone_agent", MODE_PRIVATE).edit().putString("endpoint", endpoint.text.toString().trim()).apply()
             startForegroundService(Intent(this, AgentService::class.java))
             status.text = "Agent started. Enable the accessibility service if it is not already enabled."
         }
@@ -45,7 +45,7 @@ class MainActivity : Activity() {
 
     private fun enroll() {
         val base = endpoint.text.toString().trim().trimEnd('/')
-        val secret = pairingSecret.text.toString()
+        val secret = pairingSecret.text.toString()\n        val name = deviceName.text.toString().ifBlank { android.os.Build.MODEL }
         if (!base.startsWith("https://") || secret.isBlank()) { status.text = "HTTPS endpoint and pairing secret are required."; return }
         status.text = "Enrolling…"
         Thread {
@@ -57,7 +57,7 @@ class MainActivity : Activity() {
                     setRequestProperty("X-MA-Pairing-Secret", secret)
                 }
                 connection.outputStream.use {
-                    it.write(JSONObject().put("name", deviceName.text.toString().ifBlank { android.os.Build.MODEL })
+                    it.write(JSONObject().put("name", name)
                         .put("appVersion", "0.1.0").toString().toByteArray())
                 }
                 val code = connection.responseCode
@@ -66,7 +66,7 @@ class MainActivity : Activity() {
                 if (code !in 200..299) throw IllegalStateException("Enrollment failed (HTTP $code)")
                 val result = JSONObject(response)
                 SecureTokenStore.save(this, result.getString("deviceToken"))
-                getPreferences(0).edit().putString("endpoint", base).apply()
+                getSharedPreferences("ma_phone_agent", MODE_PRIVATE).edit().putString("endpoint", base).apply()
                 runOnUiThread {
                     pairingSecret.text.clear()
                     status.text = "Enrolled. Device ID: " + result.getString("deviceId") + "\nEnable MA Phone Agent in Accessibility settings, then start the agent."
