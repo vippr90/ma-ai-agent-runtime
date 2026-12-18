@@ -4,7 +4,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 });
 const now = () => new Date().toISOString();
 const uuid = () => crypto.randomUUID();
-const ACTIONS = new Set(["capture_screen", "open_app", "tap", "swipe", "type_text", "back", "home"]);
+const ACTIONS = new Set(["open_app", "tap", "swipe", "type_text", "back", "home"]);
 const MAX_BODY_BYTES = 16 * 1024;
 
 function constantTimeEqual(a, b) {
@@ -56,7 +56,7 @@ async function event(env, type, deviceId = null, commandId = null, detail = "") 
 function validPoint(value) {
   return Number.isFinite(value) && value >= 0 && value <= 1;
 }
-function validateAction(action, payload) {
+export function validateAction(action, payload) {
   if (!ACTIONS.has(action) || !payload || typeof payload !== "object" || Array.isArray(payload)) {
     return "ACTION_NOT_ALLOWED";
   }
