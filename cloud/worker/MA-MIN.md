@@ -2,19 +2,24 @@
 
 The `ma-cloud-workspace` Worker exposes an authenticated MA-MIN inference API. Provider endpoints are fixed in code (no caller-supplied URLs), and external provider API keys are read only from Worker secrets.
 
-## Free-first Cloudflare AI provider
+## Free-first multi-model providers
 
-The Worker includes a native `cloudflare-ai` provider using the `env.AI` binding. It requires no external API key. The default model is `@cf/zai-org/glm-4.7-flash`, which Cloudflare lists as available on Workers Free. The Free plan includes 10,000 Neurons per day; after the free allocation is exhausted, Cloudflare says further inference requests fail rather than being billed on Free. Avoid paid-only models and never configure AI Gateway prepaid credits or a Paid plan without explicit approval.
+The Worker includes two native Cloudflare Workers AI providers through the `env.AI` binding. Neither requires an external API key:
 
-To select the built-in provider, set the non-secret Worker variable `MA_MIN_PROVIDER_CONFIG`:
+| Provider ID | Model | Role |
+| --- | --- | --- |
+| `cloudflare-ai` | `@cf/zai-org/glm-4.7-flash` | Multilingual reasoning and synthesis |
+| `cloudflare-ai-gemma` | `@cf/google/gemma-4-26b-a4b-it` | Independent second-model review |
+
+Both models are listed by Cloudflare as available on Workers Free. The account's 10,000 Neurons/day free allocation is shared across Workers AI usage. When the Free allocation is exhausted, Cloudflare says further inference requests fail; this Worker does not upgrade the plan, use prepaid credits, or fall back to a paid provider.
+
+If `MA_MIN_PROVIDER_CONFIG` is unset, both providers are enabled by default. To use only one, set the non-secret Worker variable to a JSON array with the selected provider:
 
 ```json
 [
   { "id": "cloudflare-ai", "model": "@cf/zai-org/glm-4.7-flash", "enabled": true }
 ]
 ```
-
-If this variable is unset, the Worker defaults to that single provider. The Worker returns it as ready only when the native `AI` binding exists.
 
 ## Configure external providers (optional)
 
@@ -27,7 +32,7 @@ Set the non-secret Worker variable `MA_MIN_PROVIDER_CONFIG` to a JSON array. Exa
 ]
 ```
 
-Supported IDs and corresponding Worker secret names:
+Supported external IDs and corresponding Worker secret names:
 
 | ID | Endpoint | Secret |
 | --- | --- | --- |
@@ -39,18 +44,18 @@ Supported IDs and corresponding Worker secret names:
 | anthropic | api.anthropic.com | ANTHROPIC_API_KEY |
 | gemini | generativelanguage.googleapis.com | GEMINI_API_KEY |
 
-Only configured providers with their corresponding secret are reported as ready. Never put keys in `MA_MIN_PROVIDER_CONFIG`, Git, request bodies, or URLs. Add secrets through Cloudflare Worker secret management. External provider inference may incur charges; do not send production requests until the account owner has configured credentials and approved the spend.
+External provider inference may incur charges. Do not configure external credentials or send production requests until the account owner has approved the spend.
 
 ## API
 
 All endpoints except `GET /api/health` require `Authorization: Bearer <MA_ADMIN_TOKEN>`.
 
-- `GET /api/ai/providers` — lists configured provider IDs, model names and credential readiness (never returns secrets).
-- `POST /api/ai/consult` — body: `{ "prompt": "...", "providers": ["cloudflare-ai"], "minResponses": 1 }`. Selected providers run concurrently; partial success is returned when the quorum is met.
+- `GET /api/ai/providers` — lists configured provider IDs, model names and readiness (never returns secrets).
+- `POST /api/ai/consult` — body: `{ "prompt": "...", "providers": ["cloudflare-ai", "cloudflare-ai-gemma"], "minResponses": 1 }`. Selected models run concurrently; partial success is returned when the quorum is met. Set `minResponses: 2` to require both models.
 - `GET /api/ai/runs/<run-id>` — retrieves persisted run metadata and response payload.
 
 D1 stores a SHA-256 hash of the prompt, run status, response counts and provider responses. It does not store the raw prompt. Treat returned model output as untrusted content.
 
 ## Operational limits
 
-The Worker caps prompts at 10,000 characters, selected providers at seven, and each external provider request at 25 seconds. The provider catalog uses fixed HTTPS endpoints to prevent arbitrary URL/SSRF access. The Cloudflare AI provider calls the native binding directly and does not require an API key.
+The Worker caps prompts at 10,000 characters, selected providers at seven, and model output at 1,024 tokens by default (configurable from 64 to 1,024 per request). The provider catalog uses fixed HTTPS endpoints to prevent arbitrary URL/SSRF access. Cloudflare AI calls use the native binding directly and do not require external API keys.

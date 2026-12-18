@@ -7,8 +7,10 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 const now = () => new Date().toISOString();
 const id = () => crypto.randomUUID();
 const DEFAULT_CF_MODEL = "@cf/zai-org/glm-4.7-flash";
+const DEFAULT_CF_GEMMA_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const PROVIDER_CATALOG = Object.freeze({
   "cloudflare-ai": { type: "cloudflare-workers-ai" },
+  "cloudflare-ai-gemma": { type: "cloudflare-workers-ai" },
   openai:     { type: "openai-compatible", baseUrl: "https://api.openai.com/v1", key: "OPENAI_API_KEY" },
   groq:       { type: "openai-compatible", baseUrl: "https://api.groq.com/openai/v1", key: "GROQ_API_KEY" },
   deepseek:   { type: "openai-compatible", baseUrl: "https://api.deepseek.com/v1", key: "DEEPSEEK_API_KEY" },
@@ -31,7 +33,8 @@ function providerConfig(env) {
   let requested = [];
   try {
     requested = JSON.parse(env.MA_MIN_PROVIDER_CONFIG || JSON.stringify([
-      { id: "cloudflare-ai", model: DEFAULT_CF_MODEL, enabled: true }
+      { id: "cloudflare-ai", model: DEFAULT_CF_MODEL, enabled: true },
+      { id: "cloudflare-ai-gemma", model: DEFAULT_CF_GEMMA_MODEL, enabled: true }
     ]));
   } catch { throw new Error("Invalid MA_MIN_PROVIDER_CONFIG"); }
   if (!Array.isArray(requested) || requested.length > 7) throw new Error("MA_MIN_PROVIDER_CONFIG must be an array of at most 7 providers");
@@ -41,7 +44,7 @@ function providerConfig(env) {
     if (!spec || seen.has(item.id)) throw new Error("Unknown or duplicate provider configuration");
     seen.add(item.id);
     if (typeof item.model !== "string" || !item.model.trim() || item.model.length > 160) throw new Error("Each provider requires a valid model");
-    const isCloudflare = item.id === "cloudflare-ai";
+    const isCloudflare = spec.type === "cloudflare-workers-ai";
     const apiKey = spec.key ? env[spec.key] : undefined;
     return {
       id: item.id, type: spec.type, baseUrl: spec.baseUrl, model: item.model.trim(),
@@ -95,7 +98,7 @@ async function handleApi(request, env) {
       const result = await network.consult({
         prompt, providers: selected, minResponses,
         system: typeof body.system === "string" ? body.system.slice(0, 3000) : "You are an independent AI analyst. Give a concise, evidence-aware response.",
-        maxTokens: Number.isInteger(body.maxTokens) ? Math.min(1024, Math.max(64, body.maxTokens)) : 512
+        maxTokens: Number.isInteger(body.maxTokens) ? Math.min(1024, Math.max(64, body.maxTokens)) : 1024
       });
       const resultJson = JSON.stringify(result);
       await env.DB.prepare("INSERT INTO ai_runs (id, prompt_hash, status, requested, succeeded, result_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
