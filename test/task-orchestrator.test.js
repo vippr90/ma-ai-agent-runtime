@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateTaskPlan } from "../src/task-orchestrator.js";
+import { validateTaskConfig, validateTaskPlan } from "../src/task-orchestrator.js";
 
 test("accepts a bounded sequential plan with earlier dependencies", () => {
   assert.deepEqual(validateTaskPlan([
@@ -36,4 +36,24 @@ test("rejects forward, self, duplicate and non-integer dependencies", () => {
     { agentId: "a", instruction: "one" },
     { agentId: "b", instruction: "two", dependsOn: ["1"] }
   ]).valid, false);
+});
+
+test("task provider config defaults to available providers with a quorum of one", () => {
+  assert.deepEqual(validateTaskConfig({}, ["cloudflare-ai", "cloudflare-ai-gemma"]), {
+    valid: true, config: { providers: ["cloudflare-ai", "cloudflare-ai-gemma"], minResponses: 1 }
+  });
+});
+
+test("task provider config rejects unknown, duplicate and empty provider selections", () => {
+  for (const providers of [[], ["missing"], ["cloudflare-ai", "cloudflare-ai"]]) {
+    assert.equal(validateTaskConfig({ providers }, ["cloudflare-ai"]).valid, false);
+  }
+  assert.equal(validateTaskConfig({ providers: ["cloudflare-ai"], endpoint: "https://evil" }, ["cloudflare-ai"]).error, "TASK_CONFIG_INVALID");
+});
+
+test("task quorum must be an integer within the selected provider count", () => {
+  for (const minResponses of [0, -1, 1.5, 2, 8, "1"]) {
+    assert.equal(validateTaskConfig({ providers: ["cloudflare-ai"], minResponses }, ["cloudflare-ai"]).valid, false);
+  }
+  assert.equal(validateTaskConfig({ providers: ["cloudflare-ai", "cloudflare-ai-gemma"], minResponses: 2 }, ["cloudflare-ai", "cloudflare-ai-gemma"]).valid, true);
 });
