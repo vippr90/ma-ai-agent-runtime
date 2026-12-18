@@ -54,7 +54,7 @@ test("network enforces minimum successful responses", async () => {
   await assert.rejects(() => network.consult({ prompt: "question" }), error => error.code === "INSUFFICIENT_PROVIDER_RESPONSES");
 });
 
-test("duplicate providers and unknown selected providers are rejected", () => {
+test("duplicate providers and unknown selected providers are rejected", async () => {
   const provider = { id: "one", baseUrl: "https://one.invalid/v1", model: "x", fetchImpl: fakeFetch("ok") };
   const network = new MultiIntelligenceNetwork().register(provider);
   assert.throws(() => network.register(provider), /already registered/);
