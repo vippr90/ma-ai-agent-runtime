@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AIProviderClient, MultiIntelligenceNetwork } from "../src/index.js";
+
+function fakeFetch(text, status = 200) {
+  return async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.ok(body.model);
+    return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify({ choices: [{ message: { content: text } }] }) };
+  };
+}
+
+test("OpenAI-compatible adapter normalizes a completion without exposing the API key", async () => {
+  let observed;
+  const client = new AIProviderClient({
+    id: "test", baseUrl: "https://example.invalid/v1", model: "mock-model", apiKey: "secret",
+    fetchImpl: async (url, options) => {
+      observed = { url, headers: options.headers };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "hello" } }], usage: { total_tokens: 4 } }) };
+    }
+  });
+  const result = await client.complete({ prompt: "test prompt" });
+  assert.equal(result.text, "hello");
+  assert.equal(result.provider, "test");
+  assert.equal(observed.url, "https://example.invalid/v1/chat/completions");
+  assert.equal(observed.headers.authorization, "Bearer secret");
+  assert.equal(JSON.stringify(result).includes("secret"), false);
+});
+
+test("Ollama adapter uses local chat endpoint and extracts message content", async () => {
+  const client = new AIProviderClient({ id: "local", type: "ollama", baseUrl: "http://127.0.0.1:11434", model: "qwen2.5", fetchImpl: async (url) => {
+    assert.equal(url, "http://127.0.0.1:11434/api/chat");
+    return { ok: true, status: 200, text: async () => JSON.stringify({ message: { content: "local answer" } }) };
+  } });
+  assert.equal((await client.complete({ prompt: "hello" })).text, "local answer");
+});
+
+test("network consults providers concurrently and returns a partial result when one fails", async () => {
+  const network = new MultiIntelligenceNetwork()
+    .register({ id: "a", baseUrl: "https://a.invalid/v1", model: "a", fetchImpl: fakeFetch("answer A") })
+    .register({ id: "b", baseUrl: "https://b.invalid/v1", model: "b", fetchImpl: async () => { throw new Error("offline"); } });
+  const result = await network.consult({ prompt: "question", minResponses: 1 });
+  assert.equal(result.status, "partial");
+  assert.equal(result.succeeded, 1);
+  assert.equal(result.responses[0].text, "answer A");
+  assert.equal(result.failures[0].provider, "b");
+});
+
+test("network enforces minimum successful responses", async () => {
+  const network = new MultiIntelligenceNetwork().register({
+    id: "offline", baseUrl: "https://offline.invalid/v1", model: "x",
+    fetchImpl: async () => { throw new Error("offline"); }
+  });
+  await assert.rejects(() => network.consult({ prompt: "question" }), error => error.code === "INSUFFICIENT_PROVIDER_RESPONSES");
+});
+
+test("duplicate providers and unknown selected providers are rejected", () => {
+  const provider = { id: "one", baseUrl: "https://one.invalid/v1", model: "x", fetchImpl: fakeFetch("ok") };
+  const network = new MultiIntelligenceNetwork().register(provider);
+  assert.throws(() => network.register(provider), /already registered/);
+  assert.rejects(() => network.consult({ prompt: "x", providers: ["missing"] }), /Unknown provider/);
+});
