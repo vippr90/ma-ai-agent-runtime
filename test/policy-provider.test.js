@@ -128,3 +128,18 @@ test("async provider confirmation still requires matching approval", async () =>
   assert.equal(completed.status, "completed");
   assert.equal(counter.value, 1);
 });
+
+test("policy provider receives metadata but never the executable tool handle", async () => {
+  const counter = { value: 0 };
+  const provider = {
+    evaluate: async (tool) => {
+      assert.equal(tool.name, "write");
+      assert.equal("execute" in tool, false);
+      return { decision: "allow", reason: "metadata-only evaluation" };
+    }
+  };
+  const runtime = new AgentRuntime({ tools: tools(counter), policyProvider: provider });
+  const result = await runtime.run({ taskId: "provider-no-capability-leak", steps: [{ tool: "write" }] });
+  assert.equal(result.status, "completed");
+  assert.equal(counter.value, 1);
+});
