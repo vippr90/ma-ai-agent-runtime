@@ -2,6 +2,7 @@ import { AIProviderClient } from "../../../src/provider-client.js";
 import { MultiIntelligenceNetwork } from "../../../src/multi-intelligence.js";
 import { validateTaskPlan } from "../../../src/task-orchestrator.js";
 import { listToolsForRole, validateToolCall } from "../../../src/tool-gateway.js";
+import { listSkillsForRole, validateSkillRun } from "../../../src/skill-runtime.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -22,12 +23,12 @@ const PROVIDER_CATALOG = Object.freeze({
   gemini:     { type: "gemini", baseUrl: "https://generativelanguage.googleapis.com", key: "GEMINI_API_KEY" }
 });
 const SAFE_ERROR = "Provider request failed";
-const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke"]);
+const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke", "skills:run"]);
 const AGENT_ROLES = Object.freeze({
-  supervisor: ["ai:consult", "ai:providers:read", "tools:invoke"],
-  researcher: ["ai:consult", "ai:providers:read", "tools:invoke"],
-  analyst: ["ai:consult", "tools:invoke"],
-  worker: ["ai:consult", "tools:invoke"]
+  supervisor: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run"],
+  researcher: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run"],
+  analyst: ["ai:consult", "tools:invoke", "skills:run"],
+  worker: ["ai:consult", "tools:invoke", "skills:run"]
 });
 const ROLE_DEFAULT_LIMITS = Object.freeze({ supervisor: 100, researcher: 60, analyst: 40, worker: 20 });
 
@@ -360,6 +361,58 @@ async function handleApi(request, env) {
       return json({ runId, status: "failed", error: error.code || "PROVIDER_FAILURE", failures, createdAt }, 502);
     }
   }
+  if ((path === "/api/agent/skills" || path === "/api/agent/skills/run") && !hasScope(identity, "skills:run")) {
+    if (!isAdmin) await recordAgentViolation(env, identity, path);
+    return json({ error: "Insufficient scope" }, 403);
+  }
+  if (path === "/api/agent/skills" && request.method === "GET") {
+    return json({ skills: listSkillsForRole(identity.role), policy: "versioned, declarative, bounded, tool-gateway enforced" });
+  }
+  if (path === "/api/agent/skills/run" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const checked = validateSkillRun(identity.role, body.skill, body.input);
+    if (!checked.valid) {
+      if (checked.error === "SKILL_FORBIDDEN") await recordAgentViolation(env, identity, "skill:" + String(body.skill).slice(0, 80));
+      return json({ error: checked.error }, checked.error === "SKILL_FORBIDDEN" ? 403 : checked.error === "SKILL_NOT_FOUND" ? 404 : 400);
+    }
+    const agent = await env.DB.prepare("SELECT status, daily_limit FROM agents WHERE id = ?").bind(identity.agentId).first();
+    if (!agent || agent.status !== "active") return json({ error: "Agent is not active" }, 403);
+    const stepResults = [];
+    for (let index = 0; index < checked.plan.length; index++) {
+      const step = checked.plan[index];
+      const toolCheck = validateToolCall(identity.role, step.tool, step.input);
+      if (!toolCheck.valid) return json({ error: "SKILL_POLICY_INVALID" }, 500);
+      const usageDate = new Date().toISOString().slice(0, 10);
+      const quota = await env.DB.prepare("INSERT INTO agent_usage (agent_id, usage_date, request_count) VALUES (?, ?, 1) ON CONFLICT(agent_id, usage_date) DO UPDATE SET request_count = request_count + 1 WHERE request_count < ? RETURNING request_count")
+        .bind(identity.agentId, usageDate, agent.daily_limit).first();
+      if (!quota) {
+        await recordEvent(env, "skill.quota_exceeded", identity.agentId + ":" + checked.skill.id);
+        return json({ error: "Daily agent request limit reached", limit: agent.daily_limit, usageDate, completedSteps: stepResults.length }, 429);
+      }
+      let result;
+      if (toolCheck.tool === "system.time") {
+        result = { utc: now() };
+      } else if (toolCheck.tool === "memory.search") {
+        const escaped = toolCheck.input.query.replace(/[\\%_]/g, char => "\\" + char);
+        const rows = await env.DB.prepare("SELECT id, category, substr(content, 1, 2000) AS content, created_at FROM memory WHERE content LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 10")
+          .bind("%" + escaped + "%").all();
+        result = { matches: rows.results || [], count: (rows.results || []).length };
+      } else {
+        return json({ error: "TOOL_NOT_IMPLEMENTED" }, 501);
+      }
+      stepResults.push({ step: index + 1, tool: step.tool, result });
+      await recordEvent(env, "tool.invoked", identity.agentId + ":" + step.tool);
+    }
+    await recordEvent(env, "skill.completed", identity.agentId + ":" + checked.skill.id + "@" + checked.skill.version);
+    return json({
+      skill: checked.skill,
+      status: "completed",
+      steps: stepResults,
+      usage: { dailyCount: stepResults.length, dailyLimit: agent.daily_limit }
+    });
+  }
+
   if ((path === "/api/agent/tools" || path === "/api/agent/tools/run") && !hasScope(identity, "tools:invoke")) {
     if (!isAdmin) await recordAgentViolation(env, identity, path);
     return json({ error: "Insufficient scope" }, 403);
