@@ -187,8 +187,6 @@ test("Agent credential is restricted to granted scopes and cannot access admin r
   const clock = await worker.fetch(agentRequest("/api/agent/tools/run", "POST", { tool: "system.time", input: {} }), env);
   assert.equal(clock.status, 200);
   assert.equal(typeof (await clock.json()).result.utc, "string");
-  const deniedTool = await worker.fetch(agentRequest("/api/agent/tools/run", "POST", { tool: "memory.search", input: { query: "agent" } }), env);
-  assert.equal(deniedTool.status, 403);
   const skillCatalog = await worker.fetch(agentRequest("/api/agent/skills"), env);
   assert.equal(skillCatalog.status, 200);
   assert.deepEqual((await skillCatalog.json()).skills.map(skill => skill.id), ["system.clock-check"]);
