@@ -61,7 +61,7 @@ export function validateAction(action, payload) {
   return null;
 }
 async function handle(request, env) {
-  if (!env.DB || !env.MA_PHONE_BRIDGE_ADMIN_TOKEN || !env.MA_PHONE_BRIDGE_PAIRING_SECRET) return json({ error: "SERVICE_NOT_CONFIGURED" }, 503);
+  if (!env.DB || !env.MA_PHONE_BRIDGE_ADMIN_TOKEN || !env.MA_PHONE_BRIDGE_PAIRING_SECRET || !env.MA_PHONE_BRIDGE_APPROVAL_TOKEN) return json({ error: "SERVICE_NOT_CONFIGURED" }, 503);
   const path = new URL(request.url).pathname;
   if (request.method === "GET" && path === "/v1/health") {
     return json({ ok: true, service: "ma-phone-bridge", architecture: "cloud-first-adb-free", timestamp: now() });
@@ -106,9 +106,14 @@ async function handle(request, env) {
     await event(env, approved ? "command.queued" : "command.awaiting_approval", device.id, commandId, action);
     return json({ command: { id: commandId, deviceId: device.id, action, status: approved ? "queued" : "awaiting_approval", expiresAt } }, 201);
   }
+  if (request.method === "GET" && path === "/v1/approvals/pending") {
+    if (!constantTimeEqual(request.headers.get("x-ma-approval-token") || "", env.MA_PHONE_BRIDGE_APPROVAL_TOKEN)) return json({ error: "UNAUTHORIZED" }, 401);
+    const rows = await env.DB.prepare("SELECT c.id,c.device_id,d.name AS device_name,c.action,c.payload_json,c.created_at,c.expires_at FROM phone_commands c JOIN phone_devices d ON d.id=c.device_id WHERE c.status='awaiting_approval' AND c.expires_at>? ORDER BY c.created_at LIMIT 50").bind(now()).all();
+    return json({ commands: (rows.results || []).map(row => ({ id: row.id, deviceId: row.device_id, deviceName: row.device_name, action: row.action, payload: JSON.parse(row.payload_json), createdAt: row.created_at, expiresAt: row.expires_at })) });
+  }
   const approveMatch = path.match(/^\/v1\/commands\/([0-9a-f-]{36})\/approve$/i);
   if (request.method === "POST" && approveMatch) {
-    if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
+    if (!constantTimeEqual(request.headers.get("x-ma-approval-token") || "", env.MA_PHONE_BRIDGE_APPROVAL_TOKEN)) return json({ error: "APPROVAL_REQUIRED" }, 401);
     const timestamp = now();
     const row = await env.DB.prepare(
       "UPDATE phone_commands SET status='queued',approved_by='admin',approved_at=? WHERE id=? AND status='awaiting_approval' AND expires_at>? RETURNING id,device_id,action"
