@@ -112,6 +112,22 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 - [ ] MA-PhoneBridge integration
 - [ ] Signed policy bundles
 
+## Multi-Intelligence Network (MA-MIN)
+
+MA-MIN adds concurrent multi-provider inference through a small, dependency-free adapter layer. Supported protocols are OpenAI-compatible chat completions, Ollama, Anthropic Messages, and Google Gemini. Provider credentials are supplied by the host application and are never stored by the library.
+
+```js
+import { MultiIntelligenceNetwork } from "./src/index.js";
+
+const network = new MultiIntelligenceNetwork()
+  .register({ id: "local", type: "ollama", baseUrl: "http://127.0.0.1:11434", model: "qwen2.5" })
+  .register({ id: "hosted", type: "openai-compatible", baseUrl: process.env.MA_AI_BASE_URL, model: process.env.MA_AI_MODEL, apiKey: process.env.MA_AI_API_KEY });
+
+const result = await network.consult({ prompt: "Review this proposal.", minResponses: 1 });
+```
+
+Calls run concurrently; individual provider failures are isolated and returned separately. Set `minResponses` to define the required quorum. A quorum is not proof of correctness. See [MA-MIN documentation](docs/MA-MIN.md) and [security checklist](docs/MA-MIN-SECURITY.md). Hosted providers may charge fees; no provider is activated automatically. Ollama supports local zero-API-cost inference.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Never commit API keys, access tokens, personal data, or production secrets.

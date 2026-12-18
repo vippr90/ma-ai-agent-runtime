@@ -1,0 +1,84 @@
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+function required(value, name) {
+  if (typeof value !== "string" || !value.trim()) throw new TypeError(`${name} is required`);
+  return value.trim();
+}
+
+function joinUrl(base, path) {
+  return `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+}
+
+export class AIProviderClient {
+  constructor({ id, type = "openai-compatible", baseUrl, model, apiKey, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = globalThis.fetch }) {
+    this.id = required(id, "provider id");
+    this.type = type;
+    this.baseUrl = required(baseUrl, "baseUrl");
+    this.model = required(model, "model");
+    this.apiKey = apiKey;
+    this.timeoutMs = timeoutMs;
+    this.fetchImpl = fetchImpl;
+    if (!["openai-compatible", "ollama", "anthropic", "gemini"].includes(type)) {
+      throw new TypeError(`Unsupported provider type: ${type}`);
+    }
+    if (typeof fetchImpl !== "function") throw new TypeError("fetch implementation is required");
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1) throw new TypeError("timeoutMs must be a positive integer");
+  }
+
+  async complete({ prompt, system = "You are a helpful AI assistant.", temperature = 0.2, maxTokens = 2048 } = {}) {
+    required(prompt, "prompt");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const request = this.#request({ prompt, system, temperature, maxTokens });
+      const response = await this.fetchImpl(request.url, {
+        method: "POST",
+        headers: request.headers,
+        body: JSON.stringify(request.body),
+        signal: controller.signal
+      });
+      const raw = await response.text();
+      if (!response.ok) throw new Error(`Provider ${this.id} returned HTTP ${response.status}: ${raw.slice(0, 500)}`);
+      let data;
+      try { data = JSON.parse(raw); } catch { throw new Error(`Provider ${this.id} returned invalid JSON`); }
+      const text = this.#extract(data);
+      if (!text) throw new Error(`Provider ${this.id} returned no text content`);
+      return Object.freeze({ provider: this.id, model: this.model, text, usage: data.usage ?? data.usageMetadata ?? null });
+    } catch (error) {
+      if (error.name === "AbortError") throw new Error(`Provider ${this.id} timed out after ${this.timeoutMs}ms`);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  #request({ prompt, system, temperature, maxTokens }) {
+    if (this.type === "ollama") return {
+      url: joinUrl(this.baseUrl, "/api/chat"),
+      headers: { "content-type": "application/json" },
+      body: { model: this.model, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: prompt }], options: { temperature, num_predict: maxTokens } }
+    };
+    if (this.type === "anthropic") return {
+      url: joinUrl(this.baseUrl, "/v1/messages"),
+      headers: { "content-type": "application/json", "x-api-key": this.apiKey ?? "", "anthropic-version": "2023-06-01" },
+      body: { model: this.model, max_tokens: maxTokens, temperature, system, messages: [{ role: "user", content: prompt }] }
+    };
+    if (this.type === "gemini") return {
+      url: joinUrl(this.baseUrl, `/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey ?? "")}`),
+      headers: { "content-type": "application/json", ...(this.apiKey ? { "x-goog-api-key": this.apiKey } : {}) },
+      body: { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature, maxOutputTokens: maxTokens } }
+    };
+    return {
+      url: joinUrl(this.baseUrl, "/chat/completions"),
+      headers: { "content-type": "application/json", ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}) },
+      body: { model: this.model, temperature, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: prompt }] }
+    };
+  }
+
+  #extract(data) {
+    if (this.type === "ollama") return data.message?.content?.trim();
+    if (this.type === "anthropic") return data.content?.filter(part => part.type === "text").map(part => part.text).join("\n").trim();
+    if (this.type === "gemini") return data.candidates?.[0]?.content?.parts?.map(part => part.text ?? "").join("\n").trim();
+    return data.choices?.[0]?.message?.content?.trim();
+  }
+}
