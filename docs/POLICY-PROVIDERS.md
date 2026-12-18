@@ -27,7 +27,7 @@ The return value may be synchronous or asynchronous. The runtime validates every
 
 ## Provider boundaries
 
-A provider receives the registered tool metadata and task context. It must not receive secrets or unrestricted host capabilities. The runtime remains responsible for tool registration, step limits, approvals, and execution. A provider decision of `confirm` pauses for the existing explicit approval flow; it does not execute the tool.
+A provider receives a frozen metadata-only tool descriptor (`name`, `description`, `inputSchema`, and `tags`) plus task context. The executable `tool.execute` function is never passed to the provider. It must not receive secrets or unrestricted host capabilities. The runtime remains responsible for tool registration, step limits, approvals, and execution. A provider decision of `confirm` pauses for the existing explicit approval flow; it does not execute the tool.
 
 Provider failures and invalid decisions produce a denial. Do not implement a permissive fallback when OPA, Cedar, a policy bundle, or a remote policy service is unavailable.
 
