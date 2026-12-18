@@ -64,7 +64,7 @@ export class AIProviderClient {
       body: { model: this.model, max_tokens: maxTokens, temperature, system, messages: [{ role: "user", content: prompt }] }
     };
     if (this.type === "gemini") return {
-      url: joinUrl(this.baseUrl, `/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey ?? "")}`),
+      url: joinUrl(this.baseUrl, `/v1beta/models/${encodeURIComponent(this.model)}:generateContent`),
       headers: { "content-type": "application/json", ...(this.apiKey ? { "x-goog-api-key": this.apiKey } : {}) },
       body: { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature, maxOutputTokens: maxTokens } }
     };
