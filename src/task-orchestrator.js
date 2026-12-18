@@ -4,7 +4,7 @@ export function validateTaskPlan(steps) {
   }
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
-    if (!step || typeof step.agentId !== "string" || typeof step.instruction !== "string" ||
+    if (!step || typeof step.agentId !== "string" || !step.agentId.trim() || typeof step.instruction !== "string" ||
         !step.instruction.trim() || step.instruction.length > 4000) {
       return { valid: false, error: "Each step requires an agentId and 1–4000 character instruction" };
     }
