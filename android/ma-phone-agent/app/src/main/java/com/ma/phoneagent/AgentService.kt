@@ -21,7 +21,7 @@ class AgentService : Service() {
         super.onCreate()
         createChannel()
         startForeground(42, notification())
-        executor.scheduleWithFixedDelay({ if (!stopped) pollOnce() }, 0, 5, TimeUnit.SECONDS)
+        executor.scheduleWithFixedDelay({ if (!stopped) pollOnce() }, 0, 10, TimeUnit.SECONDS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -37,7 +37,6 @@ class AgentService : Service() {
         val base = getSharedPreferences("ma_phone_agent", MODE_PRIVATE).getString("endpoint", "") ?: ""
         val token = SecureTokenStore.read(this) ?: return
         if (!base.startsWith("https://")) return
-        runCatching { request("$base/v1/device/heartbeat", token, "POST") }
         val response = runCatching { request("$base/v1/device/commands", token, "GET") }.getOrNull() ?: return
         val command = runCatching { JSONObject(response).optJSONObject("command") }.getOrNull() ?: return
         if (command == null) return
