@@ -100,3 +100,31 @@ Admin endpoints:
 A credential is accepted only while both the credential and its parent agent are active. Agent consult requests consume one daily request allowance atomically. Reaching the cap returns HTTP 429. Three scope-denied attempts within ten minutes trigger automatic suspension and an audit event. An administrator can reactivate a suspended agent; a revoked agent cannot be reactivated. Existing credentials without an agent association fail closed and must be reissued after registering the agent.
 
 D1 migration: `cloud/worker/migrations/0002_agent_registry.sql`.
+
+## MA Agent Supervisor & Task Orchestrator
+
+The task orchestrator turns a bounded task plan into a durable sequence of Agent-owned steps. It reuses the Agent Registry, role policies, per-Agent daily request quotas, MA-MIN provider network and D1 storage.
+
+Admin API:
+- `POST /api/tasks` — create an orchestrated task. Body example:
+  ```json
+  {
+    "title": "Investigate a technical topic",
+    "description": "Compare evidence and produce a short recommendation.",
+    "steps": [
+      { "agentId": "<researcher-id>", "instruction": "Collect evidence and list uncertainties." },
+      { "agentId": "<analyst-id>", "instruction": "Evaluate the evidence and identify gaps.", "dependsOn": [1] },
+      { "agentId": "<supervisor-id>", "instruction": "Synthesize the findings into a final report.", "dependsOn": [1, 2] }
+    ],
+    "minResponses": 1
+  }
+  ```
+- `GET /api/tasks/<task-id>` — inspect task state, steps, outputs and error codes.
+- `POST /api/tasks/<task-id>/run` — claim and execute the queued plan immediately.
+- `GET /api/tasks` — list recent tasks.
+
+Plans are limited to 1–5 steps. Dependencies may refer only to earlier step numbers, preventing cycles. Each step must reference an active registered Agent. Steps execute in order; dependency outputs are passed to downstream steps. Every step consumes one request from its assigned Agent's daily quota and uses the Agent role's system policy. Only configured providers are used; no caller-supplied endpoint or URL is accepted.
+
+The existing 15-minute Worker schedule also claims one queued orchestrated task per tick. Interactive execution is available through the `/run` endpoint. A five-minute lease allows recovery if a Worker invocation is interrupted; an expired running task may be claimed again. Task and step state, outputs, errors, and audit events persist in D1.
+
+A task is marked completed only if all steps complete; otherwise it is failed and downstream dependent steps are marked blocked. Model outputs are untrusted data, not executable instructions. The orchestrator does not grant Agents arbitrary tool, browser, shell, or external-account access.
