@@ -54,6 +54,24 @@ export default {
     await env.DB.prepare("INSERT INTO plan_elements (id,project_id,level_id,kind,geometry_json,confidence,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)").bind(id,projectId,levelId,kind,geometryJson,confidence,now,now).run();
     return Response.json({ok:true,element:{id,project_id:projectId,level_id:levelId,kind,geometry:data.geometry,confidence,created_at:now,updated_at:now}},{status:201});
    }
+   if (url.pathname === "/api/elements" && request.method === "PATCH") {
+    let data; try { data=await request.json(); } catch { return Response.json({ok:false,error:"INVALID_JSON"},{status:400}); }
+    const id=String(data.id||""), projectId=String(data.project_id||""), levelId=String(data.level_id||"");
+    if (!id || !projectId || !levelId || !data.geometry || typeof data.geometry!=="object") return Response.json({ok:false,error:"INVALID_ELEMENT_UPDATE"},{status:400});
+    const geometryJson=JSON.stringify(data.geometry); if(geometryJson.length>50000) return Response.json({ok:false,error:"GEOMETRY_TOO_LARGE"},{status:413});
+    const found=await env.DB.prepare("SELECT id FROM plan_elements WHERE id=? AND project_id=? AND level_id=?").bind(id,projectId,levelId).first();
+    if(!found) return Response.json({ok:false,error:"ELEMENT_NOT_FOUND"},{status:404});
+    const now=new Date().toISOString(), confidence=Number.isFinite(data.confidence)?Math.max(0,Math.min(1,data.confidence)):1;
+    await env.DB.prepare("UPDATE plan_elements SET geometry_json=?,confidence=?,updated_at=? WHERE id=?").bind(geometryJson,confidence,now,id).run();
+    return Response.json({ok:true,id,updated_at:now});
+   }
+   if (url.pathname === "/api/elements" && request.method === "DELETE") {
+    let data; try { data=await request.json(); } catch { return Response.json({ok:false,error:"INVALID_JSON"},{status:400}); }
+    const id=String(data.id||""), projectId=String(data.project_id||""), levelId=String(data.level_id||"");
+    if(!id||!projectId||!levelId) return Response.json({ok:false,error:"ELEMENT_ID_PROJECT_AND_LEVEL_REQUIRED"},{status:400});
+    const result=await env.DB.prepare("DELETE FROM plan_elements WHERE id=? AND project_id=? AND level_id=?").bind(id,projectId,levelId).run();
+    return Response.json({ok:true,deleted:result.meta?.changes||0});
+   }
    return Response.json({ok:false,error:"NOT_FOUND"},{status:404});
   }
   return new Response(page,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
