@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">MA Phone Agent</string>
+    <string name="accessibility_description">Allows MA Phone Agent to perform user-approved navigation and gestures.</string>
+</resources>
