@@ -17,7 +17,11 @@
         <service
             android:name=".AgentService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">\n            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled private-cloud phone automation agent executing approved actions." />\n        </service>
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled private-cloud phone automation agent executing approved actions." />
+        </service>
         <service
             android:name=".PhoneAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
