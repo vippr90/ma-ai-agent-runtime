@@ -68,12 +68,12 @@ test("MA-MIN runs real adapter flow, persists run metadata and isolates provider
   }
 });
 
-test("MA-MIN uses native Cloudflare Workers AI without an external API key", async () => {
+test("MA-MIN consults two native Cloudflare AI models concurrently without external API keys", async () => {
   const calls = [];
   const ai = {
     async run(model, input) {
       calls.push({ model, input });
-      return { response: "Cloudflare free-tier answer" };
+      return { response: model.includes("gemma") ? "Gemma independent review" : "GLM primary analysis" };
     }
   };
   const db = fakeDb();
@@ -82,19 +82,20 @@ test("MA-MIN uses native Cloudflare Workers AI without an external API key", asy
   const body = await response.json();
   assert.equal(response.status, 200);
   assert.equal(body.status, "complete");
-  assert.equal(body.responses[0].provider, "cloudflare-ai");
-  assert.equal(body.responses[0].text, "Cloudflare free-tier answer");
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].model, "@cf/zai-org/glm-4.7-flash");
-  assert.equal(calls[0].input.messages[1].content, "hello");
+  assert.equal(body.requested, 2);
+  assert.equal(body.succeeded, 2);
+  assert.deepEqual(body.responses.map(item => item.provider).sort(), ["cloudflare-ai", "cloudflare-ai-gemma"]);
+  assert.deepEqual(calls.map(item => item.model).sort(), ["@cf/google/gemma-4-26b-a4b-it", "@cf/zai-org/glm-4.7-flash"]);
+  assert.equal(calls.every(item => item.input.messages[1].content === "hello"), true);
+  assert.equal(calls.every(item => item.input.max_tokens === 1024), true);
   assert.equal(db.writes.some(write => write.sql.includes("INSERT INTO ai_runs")), true);
 });
 
-test("MA-MIN does not mark native Cloudflare AI ready when binding is absent", async () => {
+test("MA-MIN does not mark native Cloudflare AI models ready when binding is absent", async () => {
   const env = { MA_ADMIN_TOKEN: "admin-token", DB: fakeDb() };
   const response = await worker.fetch(request("/api/ai/providers"), env);
   const body = await response.json();
   assert.equal(response.status, 200);
-  assert.equal(body.providers[0].id, "cloudflare-ai");
-  assert.equal(body.providers[0].status, "missing_credentials");
+  assert.deepEqual(body.providers.map(item => item.id).sort(), ["cloudflare-ai", "cloudflare-ai-gemma"]);
+  assert.equal(body.providers.every(item => item.status === "missing_credentials"), true);
 });
