@@ -65,7 +65,7 @@ export class AIProviderClient {
     };
     if (this.type === "gemini") return {
       url: joinUrl(this.baseUrl, `/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey ?? "")}`),
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(this.apiKey ? { "x-goog-api-key": this.apiKey } : {}) },
       body: { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature, maxOutputTokens: maxTokens } }
     };
     return {
