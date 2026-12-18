@@ -20,6 +20,40 @@ const PROVIDER_CATALOG = Object.freeze({
   gemini:     { type: "gemini", baseUrl: "https://generativelanguage.googleapis.com", key: "GEMINI_API_KEY" }
 });
 const SAFE_ERROR = "Provider request failed";
+const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read"]);
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+async function hashCredential(token) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+function randomTokenPart(bytes = 32) {
+  const data = new Uint8Array(bytes);
+  crypto.getRandomValues(data);
+  return [...data].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function authenticateAgent(request, env) {
+  const authorization = request.headers.get("authorization") || "";
+  const match = /^Bearer (ma_live_([0-9a-f-]{36})\.([0-9a-f]{64}))$/i.exec(authorization);
+  if (!match) return null;
+  const token = match[1], credentialId = match[2];
+  const row = await env.DB.prepare("SELECT id, token_hash, scopes_json, expires_at, revoked_at FROM agent_credentials WHERE id = ?").bind(credentialId).first();
+  if (!row || row.revoked_at || Date.parse(row.expires_at) <= Date.now()) return null;
+  const suppliedHash = await hashCredential(token);
+  if (!constantTimeEqual(suppliedHash, row.token_hash)) return null;
+  await env.DB.prepare("UPDATE agent_credentials SET last_used_at = ? WHERE id = ?").bind(now(), credentialId).run();
+  let scopes = [];
+  try { scopes = JSON.parse(row.scopes_json); } catch { return null; }
+  return { id: row.id, scopes };
+}
+function hasScope(identity, scope) {
+  return Boolean(identity && Array.isArray(identity.scopes) && identity.scopes.includes(scope));
+}
+
 
 function authorized(request, env) {
   const expected = env.MA_ADMIN_TOKEN;
@@ -73,13 +107,54 @@ async function handleApi(request, env) {
   if (path === "/api/health" && request.method === "GET") {
     return json({ ok: true, service: "ma-cloud-workspace", timestamp: now() });
   }
-  if (!authorized(request, env)) return json({ error: "Unauthorized" }, 401);
+  const isAdmin = authorized(request, env);
+  const identity = isAdmin ? null : await authenticateAgent(request, env);
+  if (!isAdmin && !identity) return json({ error: "Unauthorized" }, 401);
+
+  if (path.startsWith("/api/credentials") && !isAdmin) return json({ error: "Admin authorization required" }, 403);
+  if (path === "/api/credentials" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
+    const scopes = Array.isArray(body.scopes) ? [...new Set(body.scopes)] : [];
+    const expiresInDays = Number.isInteger(body.expiresInDays) ? body.expiresInDays : 30;
+    if (!name) return json({ error: "A credential name is required" }, 400);
+    if (!scopes.length || scopes.length > CREDENTIAL_SCOPES.length || scopes.some(scope => !CREDENTIAL_SCOPES.includes(scope))) {
+      return json({ error: "One or more unsupported scopes were requested" }, 400);
+    }
+    if (expiresInDays < 1 || expiresInDays > 365) return json({ error: "expiresInDays must be between 1 and 365" }, 400);
+    const credentialId = id();
+    const token = "ma_live_" + credentialId + "." + randomTokenPart();
+    const createdAt = now();
+    const expiresAt = new Date(Date.now() + expiresInDays * 86400_000).toISOString();
+    const tokenHash = await hashCredential(token);
+    await env.DB.prepare("INSERT INTO agent_credentials (id, name, token_hash, scopes_json, created_at, expires_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)")
+      .bind(credentialId, name, tokenHash, JSON.stringify(scopes), createdAt, expiresAt).run();
+    await recordEvent(env, "credential.created", credentialId + ":" + scopes.join(","));
+    return json({ credential: { id: credentialId, name, scopes, createdAt, expiresAt }, token, warning: "Copy this token now. It cannot be retrieved again." }, 201);
+  }
+  if (path === "/api/credentials" && request.method === "GET") {
+    const result = await env.DB.prepare("SELECT id, name, scopes_json, created_at, expires_at, last_used_at, revoked_at FROM agent_credentials ORDER BY created_at DESC LIMIT 100").all();
+    return json({ credentials: (result.results || []).map(row => ({ id: row.id, name: row.name, scopes: JSON.parse(row.scopes_json), createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at, revokedAt: row.revoked_at, status: row.revoked_at ? "revoked" : Date.parse(row.expires_at) <= Date.now() ? "expired" : "active" })) });
+  }
+  if (path.startsWith("/api/credentials/") && request.method === "DELETE") {
+    const credentialId = path.slice("/api/credentials/".length);
+    if (!/^[0-9a-f-]{36}$/i.test(credentialId)) return json({ error: "Invalid credential id" }, 400);
+    const row = await env.DB.prepare("SELECT id, revoked_at FROM agent_credentials WHERE id = ?").bind(credentialId).first();
+    if (!row) return json({ error: "Credential not found" }, 404);
+    if (!row.revoked_at) {
+      await env.DB.prepare("UPDATE agent_credentials SET revoked_at = ? WHERE id = ?").bind(now(), credentialId).run();
+      await recordEvent(env, "credential.revoked", credentialId);
+    }
+    return json({ id: credentialId, status: "revoked" });
+  }
 
   if (path === "/api/ai/providers" && request.method === "GET") {
+    if (!isAdmin && !hasScope(identity, "ai:providers:read")) return json({ error: "Insufficient scope" }, 403);
     const config = providerConfig(env);
     return json({ providers: config.map(({ id, type, model, configured }) => ({ id, type, model, configured, status: configured ? "ready" : "missing_credentials" })) });
   }
-  if (path === "/api/ai/consult" && request.method === "POST") {
+  if ((path === "/api/ai/consult" && isAdmin || path === "/api/agent/ai/consult" && hasScope(identity, "ai:consult")) && request.method === "POST") {
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
