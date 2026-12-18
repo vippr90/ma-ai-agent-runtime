@@ -112,10 +112,12 @@ class MainActivity : Activity() {
                 getSharedPreferences("ma_phone_agent", MODE_PRIVATE).edit().putString("endpoint", base).apply()
                 runOnUiThread {
                     pairingSecret.text.clear()
+                    val registration = if (result.optBoolean("reused", false))
+                        "Existing device registration securely renewed."
+                    else "New device registration created."
                     status.text = "Enrolled. Device ID: " + result.getString("deviceId") +
-                        if (result.optBoolean("reused", false)) "\nExisting device registration securely renewed." else
-                            "\nNew device registration created." +
-                            "\nEnable MA Phone Agent in Accessibility settings, then start the agent."
+                        "\n" + registration +
+                        "\nEnable MA Phone Agent in Accessibility settings, then start the agent."
                 }
                 connection.disconnect()
             } catch (error: Exception) {
