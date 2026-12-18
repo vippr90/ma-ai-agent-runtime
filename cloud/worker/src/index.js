@@ -119,6 +119,87 @@ async function recordAgentViolation(env, identity, path) {
     await recordEvent(env, "agent.auto_suspended", identity.agentId + ":scope-violations");
   }
 }
+const ROLE_SYSTEM = Object.freeze({
+  supervisor: "You are MA Supervisor. Coordinate, validate assumptions, identify dependencies and produce an actionable synthesis.",
+  researcher: "You are MA Researcher. Gather and structure evidence, distinguish facts from assumptions, and flag uncertainty.",
+  analyst: "You are MA Analyst. Evaluate inputs critically, compare alternatives, and derive a concise evidence-based conclusion.",
+  worker: "You are MA Worker. Execute the assigned bounded task precisely and return a concrete deliverable."
+});
+async function executeTask(env, taskId) {
+  const timestamp = now();
+  const claimed = await env.DB.prepare("UPDATE tasks SET status = 'running', updated_at = ?, lease_until = ? WHERE id = ? AND orchestrated = 1 AND status = 'queued' RETURNING id, title, description, config_json")
+    .bind(timestamp, new Date(Date.now() + 5 * 60_000).toISOString(), taskId).first();
+  if (!claimed) return { claimed: false };
+  const stepsResult = await env.DB.prepare("SELECT id, sequence_no, agent_id, instruction, depends_on_json, status FROM task_steps WHERE task_id = ? ORDER BY sequence_no ASC").bind(taskId).all();
+  const steps = stepsResult.results || [];
+  const outputs = [];
+  let failed = false;
+  for (const step of steps) {
+    const deps = JSON.parse(step.depends_on_json || "[]");
+    const prior = outputs.filter(item => deps.includes(item.sequence_no));
+    if (prior.length !== deps.length || prior.some(item => item.status !== "completed")) {
+      await env.DB.prepare("UPDATE task_steps SET status = 'blocked', error_code = 'DEPENDENCY_FAILED', updated_at = ? WHERE id = ?").bind(now(), step.id).run();
+      outputs.push({ sequence_no: step.sequence_no, status: "blocked" });
+      failed = true;
+      continue;
+    }
+    const agent = await env.DB.prepare("SELECT id, name, role, status, daily_limit FROM agents WHERE id = ?").bind(step.agent_id).first();
+    if (!agent || agent.status !== "active") {
+      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = 'AGENT_UNAVAILABLE', updated_at = ? WHERE id = ?").bind(now(), step.id).run();
+      outputs.push({ sequence_no: step.sequence_no, status: "failed" });
+      failed = true;
+      continue;
+    }
+    const usageDate = new Date().toISOString().slice(0, 10);
+    const quota = await env.DB.prepare("INSERT INTO agent_usage (agent_id, usage_date, request_count) VALUES (?, ?, 1) ON CONFLICT(agent_id, usage_date) DO UPDATE SET request_count = request_count + 1 WHERE request_count < ? RETURNING request_count")
+      .bind(agent.id, usageDate, agent.daily_limit).first();
+    if (!quota) {
+      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = 'AGENT_DAILY_QUOTA', updated_at = ? WHERE id = ?").bind(now(), step.id).run();
+      outputs.push({ sequence_no: step.sequence_no, status: "failed" });
+      failed = true;
+      continue;
+    }
+    await env.DB.prepare("UPDATE task_steps SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ?").bind(now(), step.id).run();
+    const config = providerConfig(env);
+    const network = buildNetwork(config);
+    const taskContext = [
+      "Parent task: " + claimed.title,
+      claimed.description ? "Task context: " + claimed.description : "",
+      "Assigned agent: " + agent.name + " (" + agent.role + ")",
+      "Subtask: " + step.instruction,
+      prior.length ? "Completed dependency outputs:\n" + prior.map(item => "Step " + item.sequence_no + ": " + item.output).join("\n") : "",
+      "Return a concrete result. State uncertainty and do not claim actions you did not perform."
+    ].filter(Boolean).join("\n\n");
+    try {
+      const cfg = JSON.parse(claimed.config_json || "{}");
+      const available = network.list().map(provider => provider.id);
+      const selected = Array.isArray(cfg.providers) ? cfg.providers.filter(id => available.includes(id)) : available;
+      if (!selected.length) throw new Error("NO_CONFIGURED_PROVIDERS");
+      const result = await network.consult({
+        prompt: taskContext,
+        providers: selected,
+        minResponses: Math.min(Number.isInteger(cfg.minResponses) ? cfg.minResponses : 1, selected.length),
+        system: ROLE_SYSTEM[agent.role] || ROLE_SYSTEM.worker,
+        maxTokens: 1024
+      });
+      const output = JSON.stringify(result).slice(0, 12000);
+      await env.DB.prepare("UPDATE task_steps SET status = 'completed', output_json = ?, error_code = NULL, updated_at = ? WHERE id = ?").bind(output, now(), step.id).run();
+      outputs.push({ sequence_no: step.sequence_no, status: "completed", output: output.slice(0, 4000) });
+      await recordEvent(env, "task.step.completed", taskId + ":" + step.sequence_no);
+    } catch (error) {
+      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = ?, updated_at = ? WHERE id = ?").bind(error.code || "PROVIDER_FAILURE", now(), step.id).run();
+      outputs.push({ sequence_no: step.sequence_no, status: "failed" });
+      failed = true;
+      await recordEvent(env, "task.step.failed", taskId + ":" + step.sequence_no);
+    }
+  }
+  const finalStatus = failed ? "failed" : "completed";
+  const summary = outputs.map(item => ({ sequence: item.sequence_no, status: item.status, output: item.output || null }));
+  await env.DB.prepare("UPDATE tasks SET status = ?, result_summary = ?, lease_until = NULL, updated_at = ? WHERE id = ?")
+    .bind(finalStatus, JSON.stringify(summary).slice(0, 20_000), now(), taskId).run();
+  await recordEvent(env, "task.orchestration." + finalStatus, taskId);
+  return { claimed: true, taskId, status: finalStatus, steps: summary };
+}
 async function hashPrompt(prompt) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt));
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
@@ -284,12 +365,40 @@ async function handleApi(request, env) {
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
     const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
     const description = typeof body.description === "string" ? body.description.slice(0, 5000) : "";
+    const steps = Array.isArray(body.steps) ? body.steps : [];
     if (!title) return json({ error: "A task title is required" }, 400);
+    if (steps.length < 1 || steps.length > 5) return json({ error: "Orchestrated tasks require 1–5 steps" }, 400);
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      if (!step || typeof step.agentId !== "string" || typeof step.instruction !== "string" || !step.instruction.trim() || step.instruction.length > 4000) return json({ error: "Each step requires an agentId and 1–4000 character instruction" }, 400);
+      const deps = Array.isArray(step.dependsOn) ? step.dependsOn : [];
+      if (deps.some(dep => !Number.isInteger(dep) || dep < 1 || dep >= i + 1) || new Set(deps).size !== deps.length) return json({ error: "Dependencies must reference unique earlier step numbers" }, 400);
+      const agent = await env.DB.prepare("SELECT id, status FROM agents WHERE id = ?").bind(step.agentId).first();
+      if (!agent || agent.status !== "active") return json({ error: "Every step must be assigned to an active registered Agent" }, 400);
+    }
     const timestamp = now(), taskId = id();
-    await env.DB.prepare("INSERT INTO tasks (id, title, description, status, created_at, updated_at) VALUES (?, ?, ?, 'queued', ?, ?)")
-      .bind(taskId, title, description, timestamp, timestamp).run();
-    await recordEvent(env, "task.queued", taskId);
-    return json({ task: { id: taskId, title, description, status: "queued", created_at: timestamp } }, 201);
+    const config = { providers: Array.isArray(body.providers) ? body.providers.slice(0, 7) : undefined, minResponses: Number.isInteger(body.minResponses) ? body.minResponses : 1 };
+    await env.DB.prepare("INSERT INTO tasks (id, title, description, status, created_at, updated_at, orchestrated, config_json, result_summary, lease_until) VALUES (?, ?, ?, 'queued', ?, ?, 1, ?, NULL, NULL)")
+      .bind(taskId, title, description, timestamp, timestamp, JSON.stringify(config)).run();
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      await env.DB.prepare("INSERT INTO task_steps (id, task_id, sequence_no, agent_id, instruction, depends_on_json, status, attempts, output_json, error_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, NULL, NULL, ?, ?)")
+        .bind(id(), taskId, i + 1, step.agentId, step.instruction.trim(), JSON.stringify(step.dependsOn || []), timestamp, timestamp).run();
+    }
+    await recordEvent(env, "task.orchestration.queued", taskId);
+    return json({ task: { id: taskId, title, description, status: "queued", steps: steps.length, createdAt: timestamp } }, 201);
+  }
+  const taskMatch = path.match(/^\/api\/tasks\/([0-9a-f-]{36})(?:\/(run))?$/i);
+  if (taskMatch && request.method === "GET") {
+    const task = await env.DB.prepare("SELECT id, title, description, status, orchestrated, result_summary, created_at, updated_at FROM tasks WHERE id = ?").bind(taskMatch[1]).first();
+    if (!task) return json({ error: "Task not found" }, 404);
+    const steps = await env.DB.prepare("SELECT id, sequence_no, agent_id, instruction, depends_on_json, status, attempts, output_json, error_code, created_at, updated_at FROM task_steps WHERE task_id = ? ORDER BY sequence_no").bind(taskMatch[1]).all();
+    return json({ task, steps: (steps.results || []).map(step => ({ ...step, dependsOn: JSON.parse(step.depends_on_json), output: step.output_json ? JSON.parse(step.output_json) : null, depends_on_json: undefined, output_json: undefined })) });
+  }
+  if (taskMatch && taskMatch[2] === "run" && request.method === "POST") {
+    const result = await executeTask(env, taskMatch[1]);
+    if (!result.claimed) return json({ error: "Task is not queued or has already been claimed" }, 409);
+    return json(result, result.status === "completed" ? 200 : 502);
   }
   if (path === "/api/memory" && request.method === "GET") {
     const result = await env.DB.prepare("SELECT id, category, content, created_at FROM memory ORDER BY created_at DESC LIMIT 100").all();
