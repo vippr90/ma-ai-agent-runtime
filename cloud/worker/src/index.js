@@ -1,6 +1,7 @@
 import { AIProviderClient } from "../../../src/provider-client.js";
 import { MultiIntelligenceNetwork } from "../../../src/multi-intelligence.js";
 import { validateTaskPlan } from "../../../src/task-orchestrator.js";
+import { listToolsForRole, validateToolCall } from "../../../src/tool-gateway.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -21,12 +22,12 @@ const PROVIDER_CATALOG = Object.freeze({
   gemini:     { type: "gemini", baseUrl: "https://generativelanguage.googleapis.com", key: "GEMINI_API_KEY" }
 });
 const SAFE_ERROR = "Provider request failed";
-const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read"]);
+const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke"]);
 const AGENT_ROLES = Object.freeze({
-  supervisor: ["ai:consult", "ai:providers:read"],
-  researcher: ["ai:consult", "ai:providers:read"],
-  analyst: ["ai:consult"],
-  worker: ["ai:consult"]
+  supervisor: ["ai:consult", "ai:providers:read", "tools:invoke"],
+  researcher: ["ai:consult", "ai:providers:read", "tools:invoke"],
+  analyst: ["ai:consult", "tools:invoke"],
+  worker: ["ai:consult", "tools:invoke"]
 });
 const ROLE_DEFAULT_LIMITS = Object.freeze({ supervisor: 100, researcher: 60, analyst: 40, worker: 20 });
 
@@ -359,6 +360,40 @@ async function handleApi(request, env) {
       return json({ runId, status: "failed", error: error.code || "PROVIDER_FAILURE", failures, createdAt }, 502);
     }
   }
+  if ((path === "/api/agent/tools" || path === "/api/agent/tools/run") && !hasScope(identity, "tools:invoke")) {
+    if (!isAdmin) await recordAgentViolation(env, identity, path);
+    return json({ error: "Insufficient scope" }, 403);
+  }
+  if (path === "/api/agent/tools" && request.method === "GET") {
+    return json({ tools: listToolsForRole(identity.role), policy: "role-based, allowlisted, read-only" });
+  }
+  if (path === "/api/agent/tools/run" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const checked = validateToolCall(identity.role, body.tool, body.input);
+    if (!checked.valid) {
+      if (checked.error === "TOOL_FORBIDDEN") await recordAgentViolation(env, identity, "tool:" + String(body.tool).slice(0, 80));
+      return json({ error: checked.error }, checked.error === "TOOL_FORBIDDEN" ? 403 : checked.error === "TOOL_NOT_FOUND" ? 404 : 400);
+    }
+    const agent = await env.DB.prepare("SELECT status, daily_limit FROM agents WHERE id = ?").bind(identity.agentId).first();
+    if (!agent || agent.status !== "active") return json({ error: "Agent is not active" }, 403);
+    const usageDate = new Date().toISOString().slice(0, 10);
+    const quota = await env.DB.prepare("INSERT INTO agent_usage (agent_id, usage_date, request_count) VALUES (?, ?, 1) ON CONFLICT(agent_id, usage_date) DO UPDATE SET request_count = request_count + 1 WHERE request_count < ? RETURNING request_count")
+      .bind(identity.agentId, usageDate, agent.daily_limit).first();
+    if (!quota) return json({ error: "Daily agent request limit reached", limit: agent.daily_limit, usageDate }, 429);
+    let result;
+    if (checked.tool === "system.time") {
+      result = { utc: now() };
+    } else if (checked.tool === "memory.search") {
+      const escaped = checked.input.query.replace(/[\\%_]/g, char => "\\" + char);
+      const rows = await env.DB.prepare("SELECT id, category, content, created_at FROM memory WHERE content LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 10")
+        .bind("%" + escaped + "%").all();
+      result = { matches: rows.results || [], count: (rows.results || []).length };
+    }
+    await recordEvent(env, "tool.invoked", identity.agentId + ":" + checked.tool);
+    return json({ tool: checked.tool, result, usage: { dailyCount: quota.request_count, dailyLimit: agent.daily_limit } });
+  }
+
   if (!isAdmin) { await recordAgentViolation(env, identity, path); return json({ error: "Insufficient scope" }, 403); }
 
   if (path.startsWith("/api/ai/runs/") && request.method === "GET") {
