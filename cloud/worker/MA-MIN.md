@@ -68,6 +68,8 @@ The admin-token-protected credential manager issues independent agent credential
 Allowed scopes:
 - `ai:consult` — call `POST /api/agent/ai/consult`.
 - `ai:providers:read` — read `GET /api/ai/providers`.
+- `tools:invoke` — discover and invoke role-approved Tool Gateway built-ins.
+- `skills:run` — discover and execute role-approved declarative Skills.
 
 Admin endpoints (require the existing `MA_ADMIN_TOKEN`):
 - `POST /api/credentials` with `{ "name": "research-agent", "scopes": ["ai:consult"], "expiresInDays": 30 }`.
@@ -84,10 +86,10 @@ Register every worker before issuing it a credential. Agent roles are policy tem
 
 | Role | Default daily request cap | Granted scopes |
 | --- | ---: | --- |
-| supervisor | 100 | `ai:consult`, `ai:providers:read` |
-| researcher | 60 | `ai:consult`, `ai:providers:read` |
-| analyst | 40 | `ai:consult` |
-| worker | 20 | `ai:consult` |
+| supervisor | 100 | `ai:consult`, `ai:providers:read`, `tools:invoke`, `skills:run` |
+| researcher | 60 | `ai:consult`, `ai:providers:read`, `tools:invoke`, `skills:run` |
+| analyst | 40 | `ai:consult`, `tools:invoke`, `skills:run` |
+| worker | 20 | `ai:consult`, `tools:invoke`, `skills:run` |
 
 The administrator can set a per-agent daily request cap from 1 to 200. These are request-count limits, not exact Cloudflare Neurons accounting; all Workers AI models still share the account-level Free allocation.
 
