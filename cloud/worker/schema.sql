@@ -7,7 +7,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   status TEXT NOT NULL DEFAULT 'queued'
     CHECK (status IN ('queued', 'running', 'blocked', 'completed', 'failed', 'cancelled')),
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  orchestrated INTEGER NOT NULL DEFAULT 0,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  result_summary TEXT,
+  lease_until TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
@@ -83,3 +87,21 @@ CREATE TABLE IF NOT EXISTS agent_security_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_agent_security_events_agent_time ON agent_security_events(agent_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS task_steps (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  sequence_no INTEGER NOT NULL,
+  agent_id TEXT NOT NULL REFERENCES agents(id),
+  instruction TEXT NOT NULL,
+  depends_on_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','blocked')),
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  output_json TEXT,
+  error_code TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(task_id, sequence_no)
+);
+CREATE INDEX IF NOT EXISTS idx_task_steps_task_sequence ON task_steps(task_id, sequence_no);
+CREATE INDEX IF NOT EXISTS idx_task_steps_status ON task_steps(status);
