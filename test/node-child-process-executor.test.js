@@ -33,7 +33,7 @@ test("rejects oversized input before spawning evaluator", async () => {
 test("kills a non-terminating evaluator on timeout", async () => {
   const hangingPath = join(directory, "hang.mjs");
   await writeFile(hangingPath, `export async function evaluate() { return new Promise(() => {}); }\n`);
-  const executor = new NodeChildProcessExecutor({ evaluatorModule: hangingPath, timeoutMs: 100 });
+  const executor = new NodeChildProcessExecutor({ evaluatorModule: hangingPath, timeoutMs: 1000 });
   await assert.rejects(executor.evaluate({}), /timed out/);
 });
 
