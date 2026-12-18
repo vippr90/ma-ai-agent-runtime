@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   orchestrated INTEGER NOT NULL DEFAULT 0,
   config_json TEXT NOT NULL DEFAULT '{}',
   result_summary TEXT,
-  lease_until TEXT
+  lease_until TEXT,
+  lease_token TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
