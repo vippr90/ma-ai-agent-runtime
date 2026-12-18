@@ -128,3 +128,24 @@ Plans are limited to 1–5 steps. Dependencies may refer only to earlier step nu
 The existing 15-minute Worker schedule also claims one queued orchestrated task per tick. Interactive execution is available through the `/run` endpoint. A five-minute lease allows recovery if a Worker invocation is interrupted; an expired running task may be claimed again. Task and step state, outputs, errors, and audit events persist in D1.
 
 A task is marked completed only if all steps complete; otherwise it is failed and downstream dependent steps are marked blocked. Model outputs are untrusted data, not executable instructions. The orchestrator does not grant Agents arbitrary tool, browser, shell, or external-account access.
+
+
+## MA Agent Tool Gateway (initial safe tool set)
+
+Agent credentials may be issued the additional `tools:invoke` scope. The scope is included in the role's default allowed scopes; older credentials must be explicitly reissued with the scope by an administrator.
+
+- `GET /api/agent/tools` — returns the allowlisted tools visible to the authenticated Agent role.
+- `POST /api/agent/tools/run` — body: `{ "tool": "system.time", "input": {} }` or `{ "tool": "memory.search", "input": { "query": "keyword" } }`.
+
+Initial built-ins:
+- `system.time` — current UTC timestamp; all four roles.
+- `memory.search` — read-only keyword search, at most 10 results; Supervisor, Researcher and Analyst only.
+
+Security properties:
+- No arbitrary shell, filesystem, network, browser, SQL, or caller-supplied URL execution.
+- Unknown tools, unknown roles, extra input fields and invalid input are rejected (fail closed).
+- Role authorization is checked on every invocation; tool use consumes the Agent's existing daily quota.
+- Tool invocations and denied role access are written to the audit event stream.
+- Memory search uses a parameterized query and bounded result count. It cannot write or delete memory.
+
+This is the first gateway slice, not a general-purpose plugin executor. Additional tools and skills must be registered individually with explicit schemas, role grants, resource limits and tests before they are exposed.
