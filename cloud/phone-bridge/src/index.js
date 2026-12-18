@@ -56,7 +56,7 @@ async function event(env, type, deviceId = null, commandId = null, detail = "") 
 function validPoint(value) {
   return Number.isFinite(value) && value >= 0 && value <= 1;
 }
-export function validateAction(action, payload) {
+export export function validateAction(action, payload) {
   if (!ACTIONS.has(action) || !payload || typeof payload !== "object" || Array.isArray(payload)) {
     return "ACTION_NOT_ALLOWED";
   }
