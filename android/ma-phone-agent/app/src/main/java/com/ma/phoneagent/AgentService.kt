@@ -20,8 +20,10 @@ class AgentService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(42, notification())
-        executor.scheduleWithFixedDelay({ if (!stopped) pollOnce() }, 0, 10, TimeUnit.SECONDS)
+        startForeground(42, notification("Starting secure cloud connection"))
+        executor.scheduleWithFixedDelay({
+            if (!stopped) runCatching { pollOnce() }.onFailure { recordStatus("Connection error: ${it.message ?: it.javaClass.simpleName}") }
+        }, 0, 10, TimeUnit.SECONDS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -33,37 +35,71 @@ class AgentService : Service() {
         super.onDestroy()
     }
 
+    private fun recordStatus(message: String) {
+        getSharedPreferences("ma_phone_agent", MODE_PRIVATE).edit()
+            .putString("agent_status", message)
+            .putLong("agent_status_at", System.currentTimeMillis())
+            .apply()
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(42, notification(message))
+    }
+
     private fun pollOnce() {
-        val base = getSharedPreferences("ma_phone_agent", MODE_PRIVATE).getString("endpoint", "") ?: ""
-        val token = SecureTokenStore.read(this) ?: return
-        if (!base.startsWith("https://")) return
-        val response = runCatching { request("$base/v1/device/commands", token, "GET") }.getOrNull() ?: return
-        val command = runCatching { JSONObject(response).optJSONObject("command") }.getOrNull() ?: return
-        if (command == null) return
+        val prefs = getSharedPreferences("ma_phone_agent", MODE_PRIVATE)
+        val base = (prefs.getString("endpoint", "") ?: "").trimEnd('/')
+        val token = SecureTokenStore.read(this) ?: run {
+            recordStatus("Not enrolled: device token is missing")
+            return
+        }
+        if (!base.startsWith("https://")) {
+            recordStatus("Invalid cloud endpoint: HTTPS is required")
+            return
+        }
+
+        // Heartbeat is explicit so the Cloud inventory proves the agent is alive,
+        // even when there are no commands waiting in the queue.
+        request("$base/v1/device/heartbeat", token, "POST", "{}")
+        recordStatus("Cloud connected • heartbeat received")
+
+        val response = request("$base/v1/device/commands", token, "GET")
+        val command = JSONObject(response).optJSONObject("command") ?: return
         val id = command.optString("id")
         val action = command.optString("action")
         val payload = command.optJSONObject("payload") ?: JSONObject()
-        val service = PhoneAccessibilityService.instance
-        val result = if (service == null) JSONObject().put("ok", false).put("errorCode", "ACCESSIBILITY_SERVICE_DISABLED")
-            else service.execute(action, payload)
+        val accessibility = PhoneAccessibilityService.instance
+        val result = if (accessibility == null) JSONObject().put("ok", false).put("errorCode", "ACCESSIBILITY_SERVICE_DISABLED")
+            else accessibility.execute(action, payload)
         val ok = result.optBoolean("ok", false)
         val body = JSONObject().put("status", if (ok) "completed" else "failed")
             .put("result", result).put("errorCode", result.optString("errorCode", ""))
-        runCatching { request("$base/v1/device/commands/$id/result", token, "POST", body.toString()) }
+        request("$base/v1/device/commands/$id/result", token, "POST", body.toString())
+        recordStatus(if (ok) "Cloud connected • last command completed" else "Cloud connected • command failed: ${result.optString("errorCode")}")
     }
 
     private fun request(url: String, token: String, method: String, body: String? = null): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method; connectTimeout = 8000; readTimeout = 10000
+            requestMethod = method
+            connectTimeout = 8000
+            readTimeout = 10000
             setRequestProperty("Authorization", "Bearer $token")
-            if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json") }
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
         }
         try {
             if (body != null) connection.outputStream.use { it.write(body.toByteArray()) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            return stream?.bufferedReader()?.use { it.readText() } ?: "{}"
-        } finally { connection.disconnect() }
+            val response = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(response).optString("error", "HTTP $code") }.getOrDefault("HTTP $code")
+                throw IllegalStateException("$detail (HTTP $code)")
+            }
+            return response
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun createChannel() {
@@ -73,12 +109,12 @@ class AgentService : Service() {
         }
     }
 
-    private fun notification(): Notification {
+    private fun notification(message: String): Notification {
         return if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "ma_phone_agent")
-            .setContentTitle("MA Phone Agent").setContentText("Secure cloud connection active")
+            .setContentTitle("MA Phone Agent").setContentText(message)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim).build()
         else @Suppress("DEPRECATION") Notification.Builder(this)
-            .setContentTitle("MA Phone Agent").setContentText("Secure cloud connection active")
+            .setContentTitle("MA Phone Agent").setContentText(message)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim).build()
     }
 }
