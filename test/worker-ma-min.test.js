@@ -290,31 +290,39 @@ test("Agent can execute a bounded multi-step context skill through the Tool Gate
 });
 
 
-test("MA Core proxies PhoneBridge commands only for administrators using a pinned Cloud URL", async () => {
-  const originalFetch = globalThis.fetch;
+test("MA Core proxies PhoneBridge commands and one-click approvals only for administrators", async () => {
   const calls = [];
-  globalThis.fetch = async (url, options = {}) => {
-    calls.push({ url, options });
-    if (String(url).endsWith("/v1/admin/devices")) return new Response(JSON.stringify({ devices: [{ id: "phone-1" }] }), { status: 200 });
-    return new Response(JSON.stringify({ command: { id: "cmd-1", status: "awaiting_approval" } }), { status: 201 });
+  const env = {
+    MA_ADMIN_TOKEN: "admin-token",
+    MA_PHONE_BRIDGE_ADMIN_TOKEN: "bridge-admin-secret",
+    DB: fakeDb(),
+    PHONE_BRIDGE: { fetch: async request => {
+      calls.push({ url: request.url, method: request.method, authorization: request.headers.get("authorization") });
+      if (request.url.endsWith("/v1/admin/devices")) return new Response(JSON.stringify({ devices: [{ id: "phone-1" }] }), { status: 200 });
+      if (request.url.endsWith("/v1/commands")) return new Response(JSON.stringify({ command: { id: "00000000-0000-4000-8000-000000000001", status: "awaiting_approval" } }), { status: 201 });
+      if (request.url.endsWith("/v1/admin/commands/00000000-0000-4000-8000-000000000001/approve")) return new Response(JSON.stringify({ id: "00000000-0000-4000-8000-000000000001", status: "queued" }), { status: 200 });
+      return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+    } }
   };
-  try {
-    const env = { MA_ADMIN_TOKEN: "admin-token", MA_PHONE_BRIDGE_ADMIN_TOKEN: "bridge-admin-secret", DB: fakeDb() };
-    const devices = await worker.fetch(request("/api/phone-bridge/devices"), env);
-    assert.equal(devices.status, 200);
-    assert.equal((await devices.json()).devices[0].id, "phone-1");
-    const created = await worker.fetch(request("/api/phone-bridge/commands", "POST", {
-      deviceId: "phone-1", action: "back", payload: {}, approved: true
-    }), env);
-    assert.equal(created.status, 201);
-    assert.equal((await created.json()).command.status, "awaiting_approval");
-    assert.equal(calls[0].url, "https://ma-phone-bridge.vippr90.workers.dev/v1/admin/devices");
-    assert.equal(calls[1].url, "https://ma-phone-bridge.vippr90.workers.dev/v1/commands");
-    assert.equal(calls.every(call => call.options.headers.authorization === "Bearer bridge-admin-secret"), true);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const devices = await worker.fetch(request("/api/phone-bridge/devices"), env);
+  assert.equal(devices.status, 200);
+  assert.equal((await devices.json()).devices[0].id, "phone-1");
+  const created = await worker.fetch(request("/api/phone-bridge/commands", "POST", {
+    deviceId: "phone-1", action: "back", payload: {}, approved: true
+  }), env);
+  assert.equal(created.status, 201);
+  assert.equal((await created.json()).command.status, "awaiting_approval");
+  const approved = await worker.fetch(request("/api/phone-bridge/commands/00000000-0000-4000-8000-000000000001/approve", "POST", {}), env);
+  assert.equal(approved.status, 200);
+  assert.equal((await approved.json()).status, "queued");
+  assert.deepEqual(calls.map(call => call.url), [
+    "https://phone-bridge.internal/v1/admin/devices",
+    "https://phone-bridge.internal/v1/commands",
+    "https://phone-bridge.internal/v1/admin/commands/00000000-0000-4000-8000-000000000001/approve"
+  ]);
+  assert.equal(calls.every(call => call.authorization === "Bearer bridge-admin-secret"), true);
 });
+
 
 test("MA Core agent credentials cannot proxy phone control commands", async () => {
   const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", MA_PHONE_BRIDGE_ADMIN_TOKEN: "bridge-secret", DB: db };
