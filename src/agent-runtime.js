@@ -1,15 +1,20 @@
 import { PolicyDeniedError, StepLimitError } from "./errors.js";
+import { normalizePolicyDecision } from "./policy-provider.js";
 
 const now = () => new Date().toISOString();
 
 export class AgentRuntime {
   #pending = new Map();
 
-  constructor({ tools, policy, maxSteps = 8, onEvent = () => {} }) {
-    if (!tools || !policy) throw new TypeError("tools and policy are required");
+  constructor({ tools, policy, policyProvider, maxSteps = 8, onEvent = () => {} }) {
+    const selectedPolicy = policyProvider ?? policy;
+    if (!tools || !selectedPolicy || typeof selectedPolicy.evaluate !== "function") {
+      throw new TypeError("tools and policyProvider.evaluate(tool, context) are required");
+    }
+    if (policy && policyProvider) throw new TypeError("Provide either policy or policyProvider, not both");
     if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new TypeError("maxSteps must be a positive integer");
     this.tools = tools;
-    this.policy = policy;
+    this.policy = selectedPolicy;
     this.maxSteps = maxSteps;
     this.onEvent = onEvent;
   }
@@ -50,13 +55,34 @@ export class AgentRuntime {
       const index = state.index;
       const step = state.steps[index];
       const tool = this.tools.get(step.tool);
-      const decision = this.policy.evaluate(tool, { taskId: state.taskId, approval });
+      let decision;
+
+      try {
+        decision = normalizePolicyDecision(
+          await this.policy.evaluate(tool, { taskId: state.taskId, approval })
+        );
+      } catch (error) {
+        this.#pending.delete(state.taskId);
+        const reason = "Policy evaluation failed closed";
+        this.#emit(state, {
+          type: "policy.evaluated",
+          step: index + 1,
+          tool: tool.name,
+          decision: "deny",
+          reason,
+          policyError: { name: error?.name ?? "Error" }
+        });
+        this.#emit(state, { type: "task.denied", step: index + 1, tool: tool.name, reason });
+        throw new PolicyDeniedError(tool.name, reason);
+      }
+
       this.#emit(state, {
         type: "policy.evaluated",
         step: index + 1,
         tool: tool.name,
         decision: decision.decision,
-        reason: decision.reason
+        reason: decision.reason,
+        ...(decision.policyVersion === undefined ? {} : { policyVersion: decision.policyVersion })
       });
 
       if (decision.decision === "confirm") {
@@ -82,7 +108,6 @@ export class AgentRuntime {
         state.results.push({ step: index + 1, tool: tool.name, output });
         this.#emit(state, { type: "tool.completed", step: index + 1, tool: tool.name });
         state.index += 1;
-        // Approval is deliberately single-use: it cannot authorize later steps.
         approval = undefined;
       } catch (error) {
         this.#pending.delete(state.taskId);
