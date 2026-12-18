@@ -136,6 +136,7 @@ async function handle(request, env) {
   }
   if (request.method === "GET" && path === "/v1/device/commands") {
     const timestamp = now();
+    await env.DB.prepare("UPDATE phone_devices SET last_seen_at=?,updated_at=? WHERE id=?").bind(timestamp, timestamp, device.id).run();
     await env.DB.prepare("UPDATE phone_commands SET status='expired' WHERE device_id=? AND status IN ('queued','awaiting_approval') AND expires_at<=?").bind(device.id, timestamp).run();
     const command = await env.DB.prepare(
       "UPDATE phone_commands SET status='delivered',delivered_at=? WHERE id=(SELECT id FROM phone_commands WHERE device_id=? AND status='queued' AND expires_at>? ORDER BY created_at LIMIT 1) AND status='queued' RETURNING id,action,payload_json,expires_at"
