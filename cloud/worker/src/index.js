@@ -379,6 +379,8 @@ async function handleApi(request, env) {
     const agent = await env.DB.prepare("SELECT status, daily_limit FROM agents WHERE id = ?").bind(identity.agentId).first();
     if (!agent || agent.status !== "active") return json({ error: "Agent is not active" }, 403);
     const stepResults = [];
+    let dailyCount = 0;
+    await recordEvent(env, "skill.started", identity.agentId + ":" + checked.skill.id + "@" + checked.skill.version);
     for (let index = 0; index < checked.plan.length; index++) {
       const step = checked.plan[index];
       const toolCheck = validateToolCall(identity.role, step.tool, step.input);
@@ -390,6 +392,7 @@ async function handleApi(request, env) {
         await recordEvent(env, "skill.quota_exceeded", identity.agentId + ":" + checked.skill.id);
         return json({ error: "Daily agent request limit reached", limit: agent.daily_limit, usageDate, completedSteps: stepResults.length }, 429);
       }
+      dailyCount = quota.request_count;
       let result;
       if (toolCheck.tool === "system.time") {
         result = { utc: now() };
@@ -409,7 +412,7 @@ async function handleApi(request, env) {
       skill: checked.skill,
       status: "completed",
       steps: stepResults,
-      usage: { dailyCount: stepResults.length, dailyLimit: agent.daily_limit }
+      usage: { dailyCount, dailyLimit: agent.daily_limit }
     });
   }
 
