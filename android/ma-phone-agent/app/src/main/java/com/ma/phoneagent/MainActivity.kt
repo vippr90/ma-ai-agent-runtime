@@ -1,0 +1,80 @@
+package com.ma.phoneagent
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+class MainActivity : Activity() {
+    private lateinit var endpoint: EditText
+    private lateinit var deviceName: EditText
+    private lateinit var pairingSecret: EditText
+    private lateinit var status: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32) }
+        endpoint = EditText(this).apply { hint = "https://your-worker.workers.dev"; setText(getPreferences(0).getString("endpoint", "")) }
+        deviceName = EditText(this).apply { hint = "Device name"; setText(android.os.Build.MODEL) }
+        pairingSecret = EditText(this).apply { hint = "One-time pairing secret" }
+        status = TextView(this).apply { text = "1. Enroll this phone. 2. Enable MA accessibility service in Android Settings. 3. Start Agent." }
+        val enroll = Button(this).apply { text = "Enroll phone" }
+        val start = Button(this).apply { text = "Start cloud agent" }
+        val stop = Button(this).apply { text = "Stop cloud agent" }
+        listOf(endpoint, deviceName, pairingSecret, enroll, start, stop, status).forEach(layout::addView)
+        setContentView(layout)
+
+        enroll.setOnClickListener { enroll() }
+        start.setOnClickListener {
+            if (SecureTokenStore.read(this).isNullOrBlank()) { status.text = "Enroll this phone first."; return@setOnClickListener }
+            getPreferences(0).edit().putString("endpoint", endpoint.text.toString().trim()).apply()
+            startForegroundService(Intent(this, AgentService::class.java))
+            status.text = "Agent started. Enable the accessibility service if it is not already enabled."
+        }
+        stop.setOnClickListener {
+            stopService(Intent(this, AgentService::class.java))
+            status.text = "Agent stopped."
+        }
+    }
+
+    private fun enroll() {
+        val base = endpoint.text.toString().trim().trimEnd('/')
+        val secret = pairingSecret.text.toString()
+        if (!base.startsWith("https://") || secret.isBlank()) { status.text = "HTTPS endpoint and pairing secret are required."; return }
+        status.text = "Enrolling…"
+        Thread {
+            try {
+                val connection = (URL("$base/v1/devices/enroll").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; connectTimeout = 10000; readTimeout = 15000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("X-MA-Pairing-Secret", secret)
+                }
+                connection.outputStream.use {
+                    it.write(JSONObject().put("name", deviceName.text.toString().ifBlank { android.os.Build.MODEL })
+                        .put("appVersion", "0.1.0").toString().toByteArray())
+                }
+                val code = connection.responseCode
+                val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                    ?.bufferedReader()?.use { it.readText() } ?: "{}"
+                if (code !in 200..299) throw IllegalStateException("Enrollment failed (HTTP $code)")
+                val result = JSONObject(response)
+                SecureTokenStore.save(this, result.getString("deviceToken"))
+                getPreferences(0).edit().putString("endpoint", base).apply()
+                runOnUiThread {
+                    pairingSecret.text.clear()
+                    status.text = "Enrolled. Device ID: " + result.getString("deviceId") + "\nEnable MA Phone Agent in Accessibility settings, then start the agent."
+                }
+                connection.disconnect()
+            } catch (error: Exception) {
+                runOnUiThread { status.text = error.message ?: "Enrollment failed." }
+            }
+        }.start()
+    }
+}
