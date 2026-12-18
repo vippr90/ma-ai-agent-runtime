@@ -161,7 +161,7 @@ test("Agent Registry creates role-bound identities and Credential Manager issues
   const response = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id, scopes: ["ai:consult"], expiresInDays: 7 }), env);
   const body = await response.json();
   assert.equal(response.status, 201);
-  assert.match(body.token, /^ma_live_[0-9a-f-]{36}\\.[0-9a-f]{64}$/);
+  assert.match(body.token, /^ma_live_[0-9a-f-]{36}\.[0-9a-f]{64}$/);
   assert.equal(body.credential.agentId, agent.id);
   assert.equal(db.credentials[0].agent_id, agent.id);
   assert.notEqual(db.credentials[0].token_hash, body.token);
