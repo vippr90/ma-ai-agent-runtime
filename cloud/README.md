@@ -8,11 +8,11 @@ A PC-independent cloud workspace foundation for MA Digital Lifeform / MA Core.
 - Cloudflare D1 schema for durable tasks, memory records, and audit events.
 - Bearer-token protection for all data-changing and data-reading API routes.
 - Scheduled heartbeat to verify the cloud scheduler is alive.
-- GitHub Actions deployment workflow (requires user-provided Cloudflare credentials).
+- Manually triggered GitHub Actions deployment workflow; it deploys only when explicitly started and the required repository secrets are configured.
 
 ## Free-first deployment
 
-This project targets Cloudflare Workers Free + D1 Free. Current Workers Free documentation lists 100,000 requests/day and 10 ms CPU per invocation. Scheduled invocations have bounded execution time. Review current plan limits before deployment:
+This project is designed to be free-first, but the connected Cloudflare account's billing plan and current usage have not yet been independently verified. Do not assume deployment is cost-free until the account plan, usage and applicable limits are checked. Never upgrade a plan or enable paid products automatically. Review current limits before deployment:
 
 - https://developers.cloudflare.com/workers/platform/limits/
 - https://developers.cloudflare.com/d1/platform/limits/
@@ -21,7 +21,7 @@ No paid plan, paid API, server rental, or billing upgrade is required or authori
 
 ## Required one-time account setup
 
-1. Create or use a Cloudflare account and select the Free plan.
+1. Verify the account is on a no-cost plan and set spending protections; do not upgrade.
 2. Create a D1 database named `ma-cloud-db`.
 3. Copy its database ID into `cloud/worker/wrangler.toml`.
 4. Apply `cloud/worker/schema.sql` to that database using Wrangler.
@@ -32,7 +32,7 @@ No paid plan, paid API, server rental, or billing upgrade is required or authori
    - `MA_ADMIN_TOKEN` (a long random secret)
 7. Enable Actions and run the `Deploy MA Cloud Workspace` workflow.
 
-The repository integration can write source code, but it cannot create or authorize a Cloudflare account on the user's behalf. No secret should be committed to Git.
+The repository integration can write source code, but it cannot create or authorize a Cloudflare account on the user's behalf. No secret should be committed to Git. The workflow is manual-only; it does not run on pushes or pull requests.
 
 ## API
 
