@@ -28,3 +28,10 @@ test("command creation must never accept caller-supplied approval as authorizati
   assert.match(source, /const approved = false;/);
   assert.match(source, /Never trust a caller-supplied approved flag/);
 });
+
+test("human approval uses a credential separate from the MA Core admin token", async () => {
+  const source = await (await import("node:fs/promises")).readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.match(source, /x-ma-approval-token/);
+  assert.match(source, /MA_PHONE_BRIDGE_APPROVAL_TOKEN/);
+  assert.match(source, /\/v1\/approvals\/pending/);
+});
