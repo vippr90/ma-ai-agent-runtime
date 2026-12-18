@@ -96,7 +96,8 @@ async function handle(request, env) {
     if (!device || device.status !== "active") return json({ error: "DEVICE_UNAVAILABLE" }, 404);
     const commandId = uuid(), timestamp = now();
     const ttl = Number.isInteger(body.ttlSeconds) ? Math.min(300, Math.max(30, body.ttlSeconds)) : 90;
-    const approved = body.approved === true;
+    // Never trust a caller-supplied approved flag. Every command requires a separate approval call.
+    const approved = false;
     const expiresAt = new Date(Date.now() + ttl * 1000).toISOString();
     await env.DB.prepare(
       "INSERT INTO phone_commands(id,device_id,action,payload_json,status,requested_by,approved_by,created_at,approved_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
