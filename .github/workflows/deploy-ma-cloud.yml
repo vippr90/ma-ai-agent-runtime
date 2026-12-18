@@ -2,6 +2,12 @@ name: Deploy MA Cloud Workspace
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'cloud/worker/**'
+      - 'src/**'
+      - '.github/workflows/deploy-ma-cloud.yml'
 
 permissions:
   contents: read
