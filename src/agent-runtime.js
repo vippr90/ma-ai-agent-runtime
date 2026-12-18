@@ -6,16 +6,18 @@ const now = () => new Date().toISOString();
 export class AgentRuntime {
   #pending = new Map();
 
-  constructor({ tools, policy, policyProvider, maxSteps = 8, onEvent = () => {} }) {
+  constructor({ tools, policy, policyProvider, maxSteps = 8, policyTimeoutMs = 5000, onEvent = () => {} }) {
     const selectedPolicy = policyProvider ?? policy;
     if (!tools || !selectedPolicy || typeof selectedPolicy.evaluate !== "function") {
       throw new TypeError("tools and policyProvider.evaluate(tool, context) are required");
     }
     if (policy && policyProvider) throw new TypeError("Provide either policy or policyProvider, not both");
     if (!Number.isInteger(maxSteps) || maxSteps < 1) throw new TypeError("maxSteps must be a positive integer");
+    if (!Number.isInteger(policyTimeoutMs) || policyTimeoutMs < 1) throw new TypeError("policyTimeoutMs must be a positive integer");
     this.tools = tools;
     this.policy = selectedPolicy;
     this.maxSteps = maxSteps;
+    this.policyTimeoutMs = policyTimeoutMs;
     this.onEvent = onEvent;
   }
 
@@ -58,9 +60,22 @@ export class AgentRuntime {
       let decision;
 
       try {
-        decision = normalizePolicyDecision(
-          await this.policy.evaluate(tool, { taskId: state.taskId, approval })
-        );
+        const controller = new AbortController();
+        let timeoutId;
+        try {
+          const timeout = new Promise((_, reject) => {
+            timeoutId = setTimeout(() => {
+              controller.abort();
+              reject(new Error("Policy evaluation timed out"));
+            }, this.policyTimeoutMs);
+          });
+          const evaluation = Promise.resolve().then(() =>
+            this.policy.evaluate(tool, { taskId: state.taskId, approval, signal: controller.signal })
+          );
+          decision = normalizePolicyDecision(await Promise.race([evaluation, timeout]));
+        } finally {
+          clearTimeout(timeoutId);
+        }
       } catch (error) {
         this.#pending.delete(state.taskId);
         const reason = "Policy evaluation failed closed";
