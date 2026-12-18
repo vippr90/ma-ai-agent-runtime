@@ -179,8 +179,8 @@ test("Agent credential is restricted to granted scopes and cannot access admin r
   });
   const consult = await worker.fetch(agentRequest("/api/agent/ai/consult", "POST", { prompt: "test" }), env);
   assert.equal(consult.status, 200);
-  assert.equal((await worker.fetch(agentRequest("/api/ai/providers"))).status, 403);
-  assert.equal((await worker.fetch(agentRequest("/api/tasks"))).status, 403);
+  assert.equal((await worker.fetch(agentRequest("/api/ai/providers"), env)).status, 403);
+  assert.equal((await worker.fetch(agentRequest("/api/tasks"), env)).status, 403);
 });
 
 test("Agent daily quota is enforced and denied scope attempts auto-suspend the agent", async () => {
