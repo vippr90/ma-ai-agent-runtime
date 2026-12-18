@@ -15,9 +15,10 @@ The first transport is HTTPS polling. WebSocket delivery can be added after the 
 
 - `GET /v1/health`: public service health.
 - `POST /v1/devices/enroll`: enroll a device using the pairing secret in `X-MA-Pairing-Secret`; the device token is returned once.
-- `GET /v1/admin/devices`: admin-only device list.
+- `GET /v1/admin/devices`: MA Core/admin-only device list.
+- `GET /v1/approvals/pending`: separate human-approval credential required; lists pending command details.
 - `POST /v1/commands`: admin-only command creation. Commands are held in `awaiting_approval` unless `approved: true` is supplied.
-- `POST /v1/commands/:id/approve`: explicitly approve a pending command.
+- `POST /v1/commands/:id/approve`: explicitly approve a pending command using the separate human-approval credential; the MA Core admin token cannot approve.
 - `GET /v1/device/commands`: device-authenticated long-poll request; returns one approved command.
 - `POST /v1/device/commands/:id/result`: report completion or failure.
 - `POST /v1/admin/devices/:id/stop`: emergency stop; pauses the device and cancels queued commands.
@@ -37,7 +38,8 @@ Apply `schema.sql` to a dedicated D1 database. Do not point this service at a sh
 Configure these as Cloudflare Worker secrets; never commit them:
 
 - `MA_PHONE_BRIDGE_ADMIN_TOKEN`: high-entropy token for MA Core/admin callers.
-- `MA_PHONE_BRIDGE_PAIRING_SECRET`: high-entropy one-time enrollment gate; rotate after enrollment.
+- `MA_PHONE_BRIDGE_PAIRING_SECRET`: high-entropy enrollment gate; rotate after enrolling the phone.
+- `MA_PHONE_BRIDGE_APPROVAL_TOKEN`: separate human-held credential for listing and approving pending commands; never give this credential to MA Core.
 
 No API provider keys are required. The service is free-first and makes no paid AI calls.
 
@@ -47,4 +49,4 @@ The Android Agent must be installed and explicitly enabled by the device owner. 
 
 ## Status
 
-Cloudflare Worker ma-phone-bridge is deployed at https://ma-phone-bridge.vippr90.workers.dev, its workers.dev subdomain is enabled, and the dedicated APAC D1 database/schema and both Worker secrets are provisioned. Public health smoke test is running in GitHub Actions. Android APK build, user permission onboarding, MA Core command integration, and physical-device end-to-end validation remain incomplete.
+Cloudflare Worker ma-phone-bridge is deployed at https://ma-phone-bridge.vippr90.workers.dev, its workers.dev subdomain is enabled, and the dedicated APAC D1 database/schema and both Worker secrets are provisioned. Public health smoke test is running in GitHub Actions. Android APK build has passed once; latest security/UI changes are being rebuilt. User permission onboarding, MA Core command integration, and physical-device end-to-end validation remain incomplete.
