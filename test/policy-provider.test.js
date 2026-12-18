@@ -82,3 +82,49 @@ test("provider must implement evaluate", () => {
     policyProvider: {}
   }), /policyProvider.evaluate/);
 });
+
+test("provider timeout aborts evaluation and fails closed", async () => {
+  const counter = { value: 0 };
+  let observedSignal;
+  const provider = {
+    evaluate: (_tool, context) => {
+      observedSignal = context.signal;
+      return new Promise(() => {});
+    }
+  };
+  const runtime = new AgentRuntime({
+    tools: tools(counter),
+    policyProvider: provider,
+    policyTimeoutMs: 10
+  });
+  await assert.rejects(
+    runtime.run({ taskId: "provider-timeout", steps: [{ tool: "write" }] }),
+    error => error instanceof PolicyDeniedError && /failed closed/.test(error.message)
+  );
+  assert.equal(counter.value, 0);
+  assert.equal(observedSignal.aborted, true);
+});
+
+test("async provider confirmation still requires matching approval", async () => {
+  const counter = { value: 0 };
+  const provider = {
+    async evaluate(_tool, context) {
+      return context.approval?.taskId === context.taskId &&
+        context.approval?.toolName === "write" &&
+        context.approval?.approved === true
+        ? { decision: "allow", reason: "approved" }
+        : { decision: "confirm", reason: "human approval required" };
+    }
+  };
+  const runtime = new AgentRuntime({ tools: tools(counter), policyProvider: provider });
+  const pending = await runtime.run({ taskId: "provider-confirm", steps: [{ tool: "write" }] });
+  assert.equal(pending.status, "awaiting_approval");
+  assert.equal(counter.value, 0);
+  const completed = await runtime.resume("provider-confirm", {
+    taskId: "provider-confirm",
+    toolName: "write",
+    approved: true
+  });
+  assert.equal(completed.status, "completed");
+  assert.equal(counter.value, 1);
+});
