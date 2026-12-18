@@ -47,4 +47,4 @@ The Android Agent must be installed and explicitly enabled by the device owner. 
 
 ## Status
 
-API/schema scaffold is implemented in source. Deployment, D1 migration, secret provisioning, Android app build, permission onboarding, and physical-device end-to-end validation are separate gates and must not be reported as complete until tested.
+Cloudflare Worker ma-phone-bridge is deployed at https://ma-phone-bridge.vippr90.workers.dev, its workers.dev subdomain is enabled, and the dedicated APAC D1 database/schema and both Worker secrets are provisioned. Public health smoke test is running in GitHub Actions. Android APK build, user permission onboarding, MA Core command integration, and physical-device end-to-end validation remain incomplete.
