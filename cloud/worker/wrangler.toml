@@ -12,5 +12,8 @@ binding = "DB"
 database_name = "ma-cloud-db"
 database_id = "1c61c3f8-8f32-48e3-8d66-9285009f31e1"
 
+[ai]
+binding = "AI"
+
 [triggers]
 crons = ["*/15 * * * *"]
