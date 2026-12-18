@@ -239,3 +239,24 @@ test("Administrator suspension blocks existing credentials and revocation is per
   await worker.fetch(request("/api/agents/" + agent.id, "PATCH", { status: "revoked" }), env);
   assert.equal((await worker.fetch(request("/api/agents/" + agent.id, "PATCH", { status: "active" }), env)).status, 409);
 });
+
+test("Agent can execute a bounded multi-step context skill through the Tool Gateway", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  const agent = await registerAgent(env, "context-agent", "researcher");
+  const created = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id }), env);
+  const { token } = await created.json();
+  const agentCall = new Request("https://ma.example/api/agent/skills/run", {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ skill: "context.snapshot", input: { query: "MA Core" } })
+  });
+  const response = await worker.fetch(agentCall, env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.status, "completed");
+  assert.deepEqual(body.steps.map(step => step.tool), ["memory.search", "system.time"]);
+  assert.equal(body.steps[0].result.count, 0);
+  assert.equal(typeof body.steps[1].result.utc, "string");
+  assert.equal(body.usage.dailyCount, 2);
+  assert.equal(db.usage.get(agent.id + ":" + new Date().toISOString().slice(0, 10)), 2);
+});
