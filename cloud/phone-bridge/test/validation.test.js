@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateAction } from "../src/index.js";
+import worker, { validateAction } from "../src/index.js";
 
 test("accepts only supported navigation and interaction actions", () => {
   assert.equal(validateAction("back", {}), null);
@@ -34,4 +34,21 @@ test("human approval uses a credential separate from the MA Core admin token", a
   assert.match(source, /x-ma-approval-token/);
   assert.match(source, /MA_PHONE_BRIDGE_APPROVAL_TOKEN/);
   assert.match(source, /\/v1\/approvals\/pending/);
+});
+
+test("approval page is served without exposing its credential", async () => {
+  const env = { DB: {}, MA_PHONE_BRIDGE_ADMIN_TOKEN: "admin-secret", MA_PHONE_BRIDGE_PAIRING_SECRET: "pair-secret", MA_PHONE_BRIDGE_APPROVAL_TOKEN: "human-secret" };
+  const response = await worker.fetch(new Request("https://phone.example/approval"), env);
+  const page = await response.text();
+  assert.equal(response.status, 200);
+  assert.match(page, /Human approval token/);
+  assert.equal(page.includes("human-secret"), false);
+});
+
+test("MA Core admin credential cannot list human approval queue", async () => {
+  const env = { DB: {}, MA_PHONE_BRIDGE_ADMIN_TOKEN: "admin-secret", MA_PHONE_BRIDGE_PAIRING_SECRET: "pair-secret", MA_PHONE_BRIDGE_APPROVAL_TOKEN: "human-secret" };
+  const response = await worker.fetch(new Request("https://phone.example/v1/approvals/pending", {
+    headers: { authorization: "Bearer admin-secret" }
+  }), env);
+  assert.equal(response.status, 401);
 });
