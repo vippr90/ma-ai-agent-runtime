@@ -1,6 +1,5 @@
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
-  status,
-  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 const now = () => new Date().toISOString();
 const uuid = () => crypto.randomUUID();
@@ -34,16 +33,14 @@ function bearer(request) {
   return value.startsWith("Bearer ") ? value.slice(7) : "";
 }
 function admin(request, env) {
-  const expected = env.MA_PHONE_BRIDGE_ADMIN_TOKEN;
-  return Boolean(expected && constantTimeEqual(bearer(request), expected));
+  return Boolean(env.MA_PHONE_BRIDGE_ADMIN_TOKEN &&
+    constantTimeEqual(bearer(request), env.MA_PHONE_BRIDGE_ADMIN_TOKEN));
 }
 async function deviceIdentity(request, env) {
   const token = bearer(request);
   const match = /^mpb_live_([0-9a-f-]{36})\.([0-9a-f]{64})$/i.exec(token);
   if (!match) return null;
-  const row = await env.DB.prepare(
-    "SELECT id,token_hash,status FROM phone_devices WHERE id = ?"
-  ).bind(match[1]).first();
+  const row = await env.DB.prepare("SELECT id,token_hash,status FROM phone_devices WHERE id = ?").bind(match[1]).first();
   if (!row || row.status !== "active") return null;
   if (!constantTimeEqual(await sha256(token), row.token_hash)) return null;
   return { id: row.id };
@@ -53,56 +50,40 @@ async function event(env, type, deviceId = null, commandId = null, detail = "") 
     "INSERT INTO phone_bridge_events(id,device_id,command_id,event_type,detail,created_at) VALUES(?,?,?,?,?,?)"
   ).bind(uuid(), deviceId, commandId, type, String(detail).slice(0, 500), now()).run();
 }
-function validPoint(value) {
-  return Number.isFinite(value) && value >= 0 && value <= 1;
-}
-export export function validateAction(action, payload) {
-  if (!ACTIONS.has(action) || !payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return "ACTION_NOT_ALLOWED";
-  }
+function validPoint(value) { return Number.isFinite(value) && value >= 0 && value <= 1; }
+export function validateAction(action, payload) {
+  if (!ACTIONS.has(action) || !payload || typeof payload !== "object" || Array.isArray(payload)) return "ACTION_NOT_ALLOWED";
   if (action === "open_app" && (typeof payload.packageName !== "string" || !/^[A-Za-z0-9_.]{3,180}$/.test(payload.packageName))) return "PACKAGE_NAME_INVALID";
   if (action === "tap" && (!validPoint(payload.x) || !validPoint(payload.y))) return "COORDINATES_INVALID";
-  if (action === "swipe" && (![payload.x1,payload.y1,payload.x2,payload.y2].every(validPoint) ||
+  if (action === "swipe" && (![payload.x1, payload.y1, payload.x2, payload.y2].every(validPoint) ||
       !Number.isInteger(payload.durationMs) || payload.durationMs < 100 || payload.durationMs > 2000)) return "GESTURE_INVALID";
   if (action === "type_text" && (typeof payload.text !== "string" || !payload.text.length || payload.text.length > 500)) return "TEXT_INVALID";
   return null;
 }
 async function handle(request, env) {
-  if (!env.DB || !env.MA_PHONE_BRIDGE_ADMIN_TOKEN || !env.MA_PHONE_BRIDGE_PAIRING_SECRET) {
-    return json({ error: "SERVICE_NOT_CONFIGURED" }, 503);
-  }
-  const url = new URL(request.url);
-  const path = url.pathname;
+  if (!env.DB || !env.MA_PHONE_BRIDGE_ADMIN_TOKEN || !env.MA_PHONE_BRIDGE_PAIRING_SECRET) return json({ error: "SERVICE_NOT_CONFIGURED" }, 503);
+  const path = new URL(request.url).pathname;
   if (request.method === "GET" && path === "/v1/health") {
     return json({ ok: true, service: "ma-phone-bridge", architecture: "cloud-first-adb-free", timestamp: now() });
   }
-
   if (request.method === "POST" && path === "/v1/devices/enroll") {
-    if (!constantTimeEqual(request.headers.get("x-ma-pairing-secret") || "", env.MA_PHONE_BRIDGE_PAIRING_SECRET)) {
-      return json({ error: "PAIRING_DENIED" }, 401);
-    }
+    if (!constantTimeEqual(request.headers.get("x-ma-pairing-secret") || "", env.MA_PHONE_BRIDGE_PAIRING_SECRET)) return json({ error: "PAIRING_DENIED" }, 401);
     let body;
     try { body = await bodyJson(request); } catch (e) { return json({ error: e.message }, 400); }
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
     if (!name) return json({ error: "DEVICE_NAME_REQUIRED" }, 400);
-    const deviceId = uuid();
-    const token = "mpb_live_" + deviceId + "." + randomHex();
-    const timestamp = now();
+    const deviceId = uuid(), token = "mpb_live_" + deviceId + "." + randomHex(), timestamp = now();
     await env.DB.prepare(
       "INSERT INTO phone_devices(id,name,platform,app_version,token_hash,status,created_at,updated_at) VALUES(?,?,?,?,?,'active',?,?)"
     ).bind(deviceId, name, "android", String(body.appVersion || "0.1.0").slice(0, 30), await sha256(token), timestamp, timestamp).run();
     await event(env, "device.enrolled", deviceId);
     return json({ deviceId, deviceToken: token, warning: "Copy this token now. It is shown only once." }, 201);
   }
-
   if (request.method === "GET" && path === "/v1/admin/devices") {
     if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
-    const rows = await env.DB.prepare(
-      "SELECT id,name,platform,app_version,status,last_seen_at,created_at FROM phone_devices ORDER BY created_at DESC LIMIT 100"
-    ).all();
+    const rows = await env.DB.prepare("SELECT id,name,platform,app_version,status,last_seen_at,created_at FROM phone_devices ORDER BY created_at DESC LIMIT 100").all();
     return json({ devices: rows.results || [] });
   }
-
   if (request.method === "POST" && path === "/v1/commands") {
     if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
     let body;
@@ -116,15 +97,14 @@ async function handle(request, env) {
     const commandId = uuid(), timestamp = now();
     const ttl = Number.isInteger(body.ttlSeconds) ? Math.min(300, Math.max(30, body.ttlSeconds)) : 90;
     const approved = body.approved === true;
+    const expiresAt = new Date(Date.now() + ttl * 1000).toISOString();
     await env.DB.prepare(
       "INSERT INTO phone_commands(id,device_id,action,payload_json,status,requested_by,approved_by,created_at,approved_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
     ).bind(commandId, device.id, action, JSON.stringify(payload), approved ? "queued" : "awaiting_approval",
-      "admin", approved ? "admin" : null, timestamp, approved ? timestamp : null,
-      new Date(Date.now() + ttl * 1000).toISOString()).run();
+      "admin", approved ? "admin" : null, timestamp, approved ? timestamp : null, expiresAt).run();
     await event(env, approved ? "command.queued" : "command.awaiting_approval", device.id, commandId, action);
-    return json({ command: { id: commandId, deviceId: device.id, action, status: approved ? "queued" : "awaiting_approval", expiresAt: new Date(Date.now() + ttl * 1000).toISOString() } }, 201);
+    return json({ command: { id: commandId, deviceId: device.id, action, status: approved ? "queued" : "awaiting_approval", expiresAt } }, 201);
   }
-
   const approveMatch = path.match(/^\/v1\/commands\/([0-9a-f-]{36})\/approve$/i);
   if (request.method === "POST" && approveMatch) {
     if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
@@ -136,12 +116,10 @@ async function handle(request, env) {
     await event(env, "command.approved", row.device_id, row.id, row.action);
     return json({ id: row.id, status: "queued" });
   }
-
   const stopMatch = path.match(/^\/v1\/admin\/devices\/([0-9a-f-]{36})\/stop$/i);
   if (request.method === "POST" && stopMatch) {
     if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
-    const timestamp = now();
-    const deviceId = stopMatch[1];
+    const deviceId = stopMatch[1], timestamp = now();
     await env.DB.batch([
       env.DB.prepare("UPDATE phone_devices SET status='paused',updated_at=? WHERE id=? AND status='active'").bind(timestamp, deviceId),
       env.DB.prepare("UPDATE phone_commands SET status='cancelled' WHERE device_id=? AND status IN ('queued','awaiting_approval')").bind(deviceId)
@@ -149,21 +127,16 @@ async function handle(request, env) {
     await event(env, "device.emergency_stop", deviceId);
     return json({ deviceId, status: "paused" });
   }
-
   const device = await deviceIdentity(request, env);
   if (!device) return json({ error: "DEVICE_UNAUTHORIZED" }, 401);
-
   if (request.method === "POST" && path === "/v1/device/heartbeat") {
     const timestamp = now();
-    await env.DB.prepare("UPDATE phone_devices SET last_seen_at=?,updated_at=? WHERE id=?")
-      .bind(timestamp, timestamp, device.id).run();
+    await env.DB.prepare("UPDATE phone_devices SET last_seen_at=?,updated_at=? WHERE id=?").bind(timestamp, timestamp, device.id).run();
     return json({ ok: true, deviceId: device.id, serverTime: timestamp });
   }
-
   if (request.method === "GET" && path === "/v1/device/commands") {
     const timestamp = now();
-    await env.DB.prepare("UPDATE phone_commands SET status='expired' WHERE device_id=? AND status IN ('queued','awaiting_approval') AND expires_at<=?")
-      .bind(device.id, timestamp).run();
+    await env.DB.prepare("UPDATE phone_commands SET status='expired' WHERE device_id=? AND status IN ('queued','awaiting_approval') AND expires_at<=?").bind(device.id, timestamp).run();
     const command = await env.DB.prepare(
       "UPDATE phone_commands SET status='delivered',delivered_at=? WHERE id=(SELECT id FROM phone_commands WHERE device_id=? AND status='queued' AND expires_at>? ORDER BY created_at LIMIT 1) AND status='queued' RETURNING id,action,payload_json,expires_at"
     ).bind(timestamp, device.id, timestamp).first();
@@ -171,14 +144,12 @@ async function handle(request, env) {
     await event(env, "command.delivered", device.id, command.id, command.action);
     return json({ command: { id: command.id, action: command.action, payload: JSON.parse(command.payload_json), expiresAt: command.expires_at } });
   }
-
   const resultMatch = path.match(/^\/v1\/device\/commands\/([0-9a-f-]{36})\/result$/i);
   if (request.method === "POST" && resultMatch) {
     let body;
     try { body = await bodyJson(request); } catch (e) { return json({ error: e.message }, 400); }
     if (!["completed", "failed"].includes(body.status)) return json({ error: "RESULT_STATUS_INVALID" }, 400);
-    const resultJson = JSON.stringify(body.result ?? {}).slice(0, 4000);
-    const timestamp = now();
+    const resultJson = JSON.stringify(body.result ?? {}).slice(0, 4000), timestamp = now();
     const row = await env.DB.prepare(
       "UPDATE phone_commands SET status=?,result_json=?,error_code=?,completed_at=? WHERE id=? AND device_id=? AND status='delivered' RETURNING id,action"
     ).bind(body.status, resultJson, body.status === "failed" ? String(body.errorCode || "DEVICE_ACTION_FAILED").slice(0, 80) : null,
@@ -187,7 +158,6 @@ async function handle(request, env) {
     await event(env, "command." + body.status, device.id, row.id, row.action);
     return json({ id: row.id, status: body.status });
   }
-
   return json({ error: "NOT_FOUND" }, 404);
 }
 export default {
