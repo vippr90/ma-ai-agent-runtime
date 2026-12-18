@@ -18,6 +18,42 @@ export default {
     await env.DB.prepare("INSERT INTO projects (id,name,description,status,created_at,updated_at) VALUES (?,?,?,'draft',?,?)").bind(id,name,description,now,now).run();
     return Response.json({ok:true,project:{id,name,description,status:"draft",created_at:now,updated_at:now}},{status:201});
    }
+   if (url.pathname === "/api/levels" && request.method === "GET") {
+    const projectId=url.searchParams.get("project_id");
+    if (!projectId) return Response.json({ok:false,error:"PROJECT_ID_REQUIRED"},{status:400});
+    const {results=[]}=await env.DB.prepare("SELECT id,project_id,name,floor_index,elevation_m,ceiling_height_m,created_at FROM project_levels WHERE project_id=? ORDER BY floor_index").bind(projectId).all();
+    return Response.json({ok:true,levels:results});
+   }
+   if (url.pathname === "/api/levels" && request.method === "POST") {
+    let data; try { data=await request.json(); } catch { return Response.json({ok:false,error:"INVALID_JSON"},{status:400}); }
+    const projectId=String(data.project_id||""), name=String(data.name||"").trim().slice(0,100);
+    if (!projectId || !name) return Response.json({ok:false,error:"PROJECT_ID_AND_LEVEL_NAME_REQUIRED"},{status:400});
+    const exists=await env.DB.prepare("SELECT id FROM projects WHERE id=?").bind(projectId).first();
+    if (!exists) return Response.json({ok:false,error:"PROJECT_NOT_FOUND"},{status:404});
+    const id=crypto.randomUUID(), now=new Date().toISOString(), floorIndex=Number.isInteger(data.floor_index)?data.floor_index:0, elevation=Number.isFinite(data.elevation_m)?data.elevation_m:0, ceiling=Number.isFinite(data.ceiling_height_m)?data.ceiling_height_m:3;
+    if (ceiling<2 || ceiling>8 || Math.abs(elevation)>100) return Response.json({ok:false,error:"INVALID_LEVEL_DIMENSIONS"},{status:400});
+    await env.DB.prepare("INSERT INTO project_levels (id,project_id,name,floor_index,elevation_m,ceiling_height_m,created_at) VALUES (?,?,?,?,?,?,?)").bind(id,projectId,name,floorIndex,elevation,ceiling,now).run();
+    return Response.json({ok:true,level:{id,project_id:projectId,name,floor_index:floorIndex,elevation_m:elevation,ceiling_height_m:ceiling,created_at:now}},{status:201});
+   }
+   if (url.pathname === "/api/elements" && request.method === "GET") {
+    const levelId=url.searchParams.get("level_id");
+    if (!levelId) return Response.json({ok:false,error:"LEVEL_ID_REQUIRED"},{status:400});
+    const {results=[]}=await env.DB.prepare("SELECT id,project_id,level_id,kind,geometry_json,confidence,created_at,updated_at FROM plan_elements WHERE level_id=? ORDER BY created_at").bind(levelId).all();
+    return Response.json({ok:true,elements:results.map(x=>({...x,geometry:JSON.parse(x.geometry_json)}))});
+   }
+   if (url.pathname === "/api/elements" && request.method === "POST") {
+    let data; try { data=await request.json(); } catch { return Response.json({ok:false,error:"INVALID_JSON"},{status:400}); }
+    const projectId=String(data.project_id||""), levelId=String(data.level_id||""), kind=String(data.kind||"");
+    const allowed=["wall","door","window","room","column","stair","other"];
+    if (!projectId || !levelId || !allowed.includes(kind) || !data.geometry || typeof data.geometry!=="object") return Response.json({ok:false,error:"INVALID_ELEMENT"},{status:400});
+    const geometryJson=JSON.stringify(data.geometry);
+    if (geometryJson.length>50000) return Response.json({ok:false,error:"GEOMETRY_TOO_LARGE"},{status:413});
+    const level=await env.DB.prepare("SELECT id FROM project_levels WHERE id=? AND project_id=?").bind(levelId,projectId).first();
+    if (!level) return Response.json({ok:false,error:"LEVEL_NOT_FOUND"},{status:404});
+    const id=crypto.randomUUID(), now=new Date().toISOString(), confidence=Number.isFinite(data.confidence)?Math.max(0,Math.min(1,data.confidence)):1;
+    await env.DB.prepare("INSERT INTO plan_elements (id,project_id,level_id,kind,geometry_json,confidence,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)").bind(id,projectId,levelId,kind,geometryJson,confidence,now,now).run();
+    return Response.json({ok:true,element:{id,project_id:projectId,level_id:levelId,kind,geometry:data.geometry,confidence,created_at:now,updated_at:now}},{status:201});
+   }
    return Response.json({ok:false,error:"NOT_FOUND"},{status:404});
   }
   return new Response(page,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});
