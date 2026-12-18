@@ -10,6 +10,7 @@ import android.widget.TextView
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
 class MainActivity : Activity() {
     private lateinit var endpoint: EditText
@@ -62,6 +63,20 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * A stable installation UUID lets the Cloud Worker re-authenticate this same
+     * installation instead of creating a new device row on every reinstall/enroll.
+     * It is not a credential; the per-enrollment device token remains Keystore-backed.
+     */
+    private fun installationId(): String {
+        val prefs = getSharedPreferences("ma_phone_agent", MODE_PRIVATE)
+        val existing = prefs.getString("installation_id", null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = UUID.randomUUID().toString()
+        prefs.edit().putString("installation_id", created).commit()
+        return created
+    }
+
     private fun enroll() {
         val base = endpoint.text.toString().trim().trimEnd('/')
         val secret = pairingSecret.text.toString()
@@ -82,7 +97,11 @@ class MainActivity : Activity() {
                     setRequestProperty("X-MA-Pairing-Secret", secret)
                 }
                 connection.outputStream.use {
-                    it.write(JSONObject().put("name", name).put("appVersion", "0.1.0").toString().toByteArray())
+                    val body = JSONObject()
+                        .put("name", name)
+                        .put("appVersion", BuildConfig.VERSION_NAME)
+                        .put("installationId", installationId())
+                    it.write(body.toString().toByteArray(Charsets.UTF_8))
                 }
                 val code = connection.responseCode
                 val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
@@ -94,7 +113,9 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     pairingSecret.text.clear()
                     status.text = "Enrolled. Device ID: " + result.getString("deviceId") +
-                        "\nEnable MA Phone Agent in Accessibility settings, then start the agent."
+                        if (result.optBoolean("reused", false)) "\nExisting device registration securely renewed." else
+                            "\nNew device registration created." +
+                            "\nEnable MA Phone Agent in Accessibility settings, then start the agent."
                 }
                 connection.disconnect()
             } catch (error: Exception) {
