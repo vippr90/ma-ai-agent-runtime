@@ -16,7 +16,7 @@ async evaluate(tool, context) {
 }
 ```
 
-The return value may be synchronous or asynchronous. The runtime validates every decision. Missing, malformed, unknown, or failed evaluations are denied before the tool is invoked (**fail closed**).
+The return value may be synchronous or asynchronous. The runtime validates every decision and applies a configurable evaluation timeout (default: 5 seconds). The provider receives an `AbortSignal` in `context.signal`; providers should stop work when it is aborted. Missing, malformed, unknown, timed-out, or failed evaluations are denied before the tool is invoked (**fail closed**).
 
 ## Compatibility
 
@@ -37,7 +37,7 @@ An eventual adapter must:
 - Map MA's stable tool/task/worker identity fields into a versioned JSON input schema.
 - Return only normalized `allow`, `deny`, or `confirm` decisions.
 - Include a policy version in audit events.
-- Enforce timeouts and fail closed on evaluation errors.
+- Respect `context.signal`, enforce adapter-level timeouts, and fail closed on evaluation errors.
 - Avoid network access from the core runtime; remote evaluation belongs in an optional adapter.
 - Be tested against the same authorization corpus as the local provider.
 
