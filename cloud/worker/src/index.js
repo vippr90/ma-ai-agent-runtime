@@ -236,6 +236,35 @@ async function handleApi(request, env) {
   const identity = isAdmin ? null : await authenticateAgent(request, env);
   if (!isAdmin && !identity) return json({ error: "Unauthorized" }, 401);
 
+  if (path.startsWith("/api/phone-bridge/") && !isAdmin) return json({ error: "Admin authorization required" }, 403);
+  if (path === "/api/phone-bridge/health" && request.method === "GET") {
+    const response = await fetch("https://ma-phone-bridge.vippr90.workers.dev/v1/health");
+    if (!response.ok) return json({ error: "PHONE_BRIDGE_UNAVAILABLE" }, 502);
+    return json(await response.json());
+  }
+  if (path === "/api/phone-bridge/devices" && request.method === "GET") {
+    if (!env.MA_PHONE_BRIDGE_ADMIN_TOKEN) return json({ error: "PHONE_BRIDGE_NOT_CONFIGURED" }, 503);
+    const response = await fetch("https://ma-phone-bridge.vippr90.workers.dev/v1/admin/devices", {
+      headers: { authorization: "Bearer " + env.MA_PHONE_BRIDGE_ADMIN_TOKEN }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return json({ error: "PHONE_BRIDGE_REQUEST_FAILED", upstreamStatus: response.status }, 502);
+    return json(data);
+  }
+  if (path === "/api/phone-bridge/commands" && request.method === "POST") {
+    if (!env.MA_PHONE_BRIDGE_ADMIN_TOKEN) return json({ error: "PHONE_BRIDGE_NOT_CONFIGURED" }, 503);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const response = await fetch("https://ma-phone-bridge.vippr90.workers.dev/v1/commands", {
+      method: "POST",
+      headers: { authorization: "Bearer " + env.MA_PHONE_BRIDGE_ADMIN_TOKEN, "content-type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return json({ error: "PHONE_BRIDGE_REQUEST_FAILED", upstreamStatus: response.status, details: data.error || null }, response.status);
+    await recordEvent(env, "phone_bridge.command.requested", data.command?.id || "unknown");
+    return json(data, response.status);
+  }
   if ((path.startsWith("/api/credentials") || path.startsWith("/api/agents")) && !isAdmin) return json({ error: "Admin authorization required" }, 403);
   if (path === "/api/credentials" && request.method === "POST") {
     let body;
