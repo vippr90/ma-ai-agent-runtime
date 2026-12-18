@@ -6,22 +6,29 @@ function required(value, name) {
 }
 
 function joinUrl(base, path) {
-  return `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+  return `${base.replace(/\\/+$/, "")}/${path.replace(/^\\/+/, "")}`;
 }
 
 export class AIProviderClient {
-  constructor({ id, type = "openai-compatible", baseUrl, model, apiKey, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = globalThis.fetch }) {
+  constructor({ id, type = "openai-compatible", baseUrl, model, apiKey, ai, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = globalThis.fetch }) {
     this.id = required(id, "provider id");
     this.type = type;
-    this.baseUrl = required(baseUrl, "baseUrl");
+    this.baseUrl = baseUrl;
     this.model = required(model, "model");
     this.apiKey = apiKey;
+    this.ai = ai;
     this.timeoutMs = timeoutMs;
     this.fetchImpl = fetchImpl;
-    if (!["openai-compatible", "ollama", "anthropic", "gemini"].includes(type)) {
+    if (!["openai-compatible", "ollama", "anthropic", "gemini", "cloudflare-workers-ai"].includes(type)) {
       throw new TypeError(`Unsupported provider type: ${type}`);
     }
-    if (typeof fetchImpl !== "function") throw new TypeError("fetch implementation is required");
+    if (type === "cloudflare-workers-ai" && typeof ai?.run !== "function") {
+      throw new TypeError("Cloudflare Workers AI binding is required");
+    }
+    if (type !== "cloudflare-workers-ai") {
+      this.baseUrl = required(baseUrl, "baseUrl");
+      if (typeof fetchImpl !== "function") throw new TypeError("fetch implementation is required");
+    }
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1) throw new TypeError("timeoutMs must be a positive integer");
   }
 
@@ -30,6 +37,16 @@ export class AIProviderClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
+      if (this.type === "cloudflare-workers-ai") {
+        const result = await this.ai.run(this.model, {
+          messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+          temperature,
+          max_tokens: maxTokens
+        });
+        const text = this.#extract(result);
+        if (!text) throw new Error(`Provider ${this.id} returned no text content`);
+        return Object.freeze({ provider: this.id, model: this.model, text, usage: result?.usage ?? null });
+      }
       const request = this.#request({ prompt, system, temperature, maxTokens });
       const response = await this.fetchImpl(request.url, {
         method: "POST",
@@ -76,9 +93,10 @@ export class AIProviderClient {
   }
 
   #extract(data) {
+    if (this.type === "cloudflare-workers-ai") return (typeof data === "string" ? data : data?.response ?? data?.result?.response)?.trim();
     if (this.type === "ollama") return data.message?.content?.trim();
-    if (this.type === "anthropic") return data.content?.filter(part => part.type === "text").map(part => part.text).join("\n").trim();
-    if (this.type === "gemini") return data.candidates?.[0]?.content?.parts?.map(part => part.text ?? "").join("\n").trim();
+    if (this.type === "anthropic") return data.content?.filter(part => part.type === "text").map(part => part.text).join("\\n").trim();
+    if (this.type === "gemini") return data.candidates?.[0]?.content?.parts?.map(part => part.text ?? "").join("\\n").trim();
     return data.choices?.[0]?.message?.content?.trim();
   }
 }
