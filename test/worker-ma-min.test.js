@@ -1,37 +1,68 @@
+async function registerAgent(env, name = "test-agent", role = "worker", dailyLimit) {
+  const response = await worker.fetch(request("/api/agents", "POST", { name, role, ...(dailyLimit ? { dailyLimit } : {}) }), env);
+  assert.equal(response.status, 201);
+  return (await response.json()).agent;
+}
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../cloud/worker/src/index.js";
 
 function fakeDb() {
-  const writes = [];
-  const credentials = [];
+  const writes = [], credentials = [], agents = [], securityEvents = [], usage = new Map();
   return {
-    writes, credentials,
+    writes, credentials, agents, securityEvents, usage,
     prepare(sql) {
       let values = [];
       return {
         bind(...args) { values = args; return this; },
         async run() {
           writes.push({ sql, values });
-          if (sql.includes("INSERT INTO agent_credentials")) {
-            credentials.push({ id: values[0], name: values[1], token_hash: values[2], scopes_json: values[3], created_at: values[4], expires_at: values[5], last_used_at: values[6], revoked_at: values[7] });
-          }
+          if (sql.includes("INSERT INTO agents")) agents.push({ id: values[0], name: values[1], role: values[2], status: "active", daily_limit: values[3], created_at: values[4], updated_at: values[5], suspension_reason: null });
+          if (sql.includes("INSERT INTO agent_credentials")) credentials.push({ id: values[0], agent_id: values[1], name: values[2], token_hash: values[3], scopes_json: values[4], created_at: values[5], expires_at: values[6], last_used_at: null, revoked_at: null });
           if (sql.includes("UPDATE agent_credentials SET revoked_at")) {
-            const row = credentials.find(item => item.id === values[1]);
+            const row = credentials.find(item => item.id === values[1] || item.agent_id === values[1]);
             if (row) row.revoked_at = values[0];
+            if (sql.includes("agent_id = ?")) credentials.filter(item => item.agent_id === values[1]).forEach(item => item.revoked_at = values[0]);
           }
           if (sql.includes("UPDATE agent_credentials SET last_used_at")) {
             const row = credentials.find(item => item.id === values[1]);
             if (row) row.last_used_at = values[0];
           }
+          if (sql.includes("INSERT INTO agent_security_events")) securityEvents.push({ id: values[0], agent_id: values[1], event_type: "scope.denied", detail: values[2], created_at: values[3] });
+          if (sql.includes("UPDATE agents SET status")) {
+            const row = agents.find(item => item.id === values[3] || item.id === values[2]);
+            if (row) { row.status = values[0] === "active" || values[0] === "suspended" || values[0] === "revoked" ? values[0] : "suspended"; row.updated_at = values[1] || values[0]; row.suspension_reason = values[2] || null; }
+          }
+          if (sql.includes("UPDATE agents SET status = 'suspended'")) {
+            const row = agents.find(item => item.id === values[2]);
+            if (row) { row.status = "suspended"; row.updated_at = values[0]; row.suspension_reason = values[1]; }
+          }
           return { success: true };
         },
         async first() {
-          if (sql.includes("FROM agent_credentials WHERE id")) return credentials.find(item => item.id === values[0]) || null;
+          if (sql.includes("JOIN agents")) {
+            const c = credentials.find(item => item.id === values[0]);
+            const a = c && agents.find(item => item.id === c.agent_id);
+            return c && a ? { ...c, role: a.role, agent_status: a.status } : null;
+          }
+          if (sql.includes("FROM agents WHERE id")) return agents.find(item => item.id === values[0]) || null;
+          if (sql.includes("SELECT daily_limit, status FROM agents")) {
+            const a = agents.find(item => item.id === values[0]);
+            return a ? { daily_limit: a.daily_limit, status: a.status } : null;
+          }
+          if (sql.includes("SELECT COUNT(*) AS count FROM agent_security_events")) return { count: securityEvents.filter(e => e.agent_id === values[0] && e.created_at >= values[1]).length };
+          if (sql.includes("INSERT INTO agent_usage")) {
+            const key = values[0] + ":" + values[1], count = usage.get(key) || 0;
+            const agent = agents.find(item => item.id === values[0]);
+            if (!agent || count >= values[2]) return null;
+            usage.set(key, count + 1);
+            return { request_count: count + 1 };
+          }
           return null;
         },
         async all() {
           if (sql.includes("FROM agent_credentials")) return { results: credentials.map(({ token_hash, ...item }) => item) };
+          if (sql.includes("FROM agents")) return { results: agents };
           return { results: [] };
         }
       };
@@ -122,23 +153,25 @@ test("MA-MIN does not mark native Cloudflare AI models ready when binding is abs
 });
 
 
-test("Credential Manager creates scoped one-time tokens and never stores plaintext", async () => {
-  const db = fakeDb();
-  const env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
-  const response = await worker.fetch(request("/api/credentials", "POST", { name: "research-agent", scopes: ["ai:consult"], expiresInDays: 7 }), env);
+test("Agent Registry creates role-bound identities and Credential Manager issues linked one-time tokens", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  const agent = await registerAgent(env, "research-agent", "researcher");
+  assert.equal(agent.dailyLimit, 60);
+  assert.deepEqual(agent.scopes, ["ai:consult", "ai:providers:read"]);
+  const response = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id, scopes: ["ai:consult"], expiresInDays: 7 }), env);
   const body = await response.json();
   assert.equal(response.status, 201);
   assert.match(body.token, /^ma_live_[0-9a-f-]{36}\.[0-9a-f]{64}$/);
-  assert.equal(body.credential.scopes[0], "ai:consult");
-  assert.equal(db.credentials.length, 1);
+  assert.equal(body.credential.agentId, agent.id);
+  assert.equal(db.credentials[0].agent_id, agent.id);
   assert.notEqual(db.credentials[0].token_hash, body.token);
   assert.equal(JSON.stringify(db.credentials).includes(body.token), false);
 });
 
-test("Agent credential can call only its explicitly granted MA-MIN scope", async () => {
-  const db = fakeDb();
-  const env = { MA_ADMIN_TOKEN: "admin-token", DB: db, AI: { async run(model) { return { response: model }; } } };
-  const created = await worker.fetch(request("/api/credentials", "POST", { name: "consult-only", scopes: ["ai:consult"] }), env);
+test("Agent credential is restricted to granted scopes and cannot access admin routes", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db, AI: { async run(model) { return { response: model }; } } };
+  const agent = await registerAgent(env, "consult-only", "worker");
+  const created = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id }), env);
   const { token } = await created.json();
   const agentRequest = (path, method = "GET", body) => new Request("https://ma.example" + path, {
     method, headers: { authorization: "Bearer " + token, ...(body ? { "content-type": "application/json" } : {}) },
@@ -146,22 +179,46 @@ test("Agent credential can call only its explicitly granted MA-MIN scope", async
   });
   const consult = await worker.fetch(agentRequest("/api/agent/ai/consult", "POST", { prompt: "test" }), env);
   assert.equal(consult.status, 200);
-  const providers = await worker.fetch(agentRequest("/api/ai/providers"), env);
-  assert.equal(providers.status, 403);
-  const adminOnly = await worker.fetch(agentRequest("/api/tasks"), env);
-  assert.equal(adminOnly.status, 403);
+  assert.equal((await worker.fetch(agentRequest("/api/ai/providers"), env)).status, 403);
+  assert.equal((await worker.fetch(agentRequest("/api/tasks"), env)).status, 403);
 });
 
-test("Credential Manager revokes an issued agent token", async () => {
-  const db = fakeDb();
-  const env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
-  const created = await worker.fetch(request("/api/credentials", "POST", { name: "temporary", scopes: ["ai:consult"] }), env);
+test("Agent daily quota is enforced and denied scope attempts auto-suspend the agent", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db, AI: { async run(model) { return { response: model }; } } };
+  const agent = await registerAgent(env, "limited-agent", "worker", 1);
+  const created = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id }), env);
+  const { token } = await created.json();
+  const agentCall = (path, method = "GET", body) => new Request("https://ma.example" + path, {
+    method, headers: { authorization: "Bearer " + token, ...(body ? { "content-type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+  assert.equal((await worker.fetch(agentCall("/api/agent/ai/consult", "POST", { prompt: "one" }), env)).status, 200);
+  assert.equal((await worker.fetch(agentCall("/api/agent/ai/consult", "POST", { prompt: "two" }), env)).status, 429);
+  const unlimitedAgent = await registerAgent(env, "scope-test", "worker");
+  const second = await worker.fetch(request("/api/credentials", "POST", { agentId: unlimitedAgent.id }), env);
+  const secondToken = (await second.json()).token;
+  for (let i = 0; i < 3; i++) {
+    const denied = new Request("https://ma.example/api/tasks", { headers: { authorization: "Bearer " + secondToken } });
+    assert.equal((await worker.fetch(denied, env)).status, 403);
+  }
+  assert.equal(db.agents.find(item => item.id === unlimitedAgent.id).status, "suspended");
+  const blocked = new Request("https://ma.example/api/agent/ai/consult", {
+    method: "POST", headers: { authorization: "Bearer " + secondToken, "content-type": "application/json" }, body: JSON.stringify({ prompt: "blocked" })
+  });
+  assert.equal((await worker.fetch(blocked, env)).status, 401);
+});
+
+test("Administrator suspension blocks existing credentials and revocation is permanent", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  const agent = await registerAgent(env, "temporary-agent", "worker");
+  const created = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id }), env);
   const body = await created.json();
-  const revoke = await worker.fetch(request("/api/credentials/" + body.credential.id, "DELETE"), env);
-  assert.equal(revoke.status, 200);
+  const suspended = await worker.fetch(request("/api/agents/" + agent.id, "PATCH", { status: "suspended", reason: "review" }), env);
+  assert.equal(suspended.status, 200);
   const agentRequest = new Request("https://ma.example/api/agent/ai/consult", {
     method: "POST", headers: { authorization: "Bearer " + body.token, "content-type": "application/json" }, body: JSON.stringify({ prompt: "test" })
   });
-  const rejected = await worker.fetch(agentRequest, env);
-  assert.equal(rejected.status, 401);
+  assert.equal((await worker.fetch(agentRequest, env)).status, 401);
+  await worker.fetch(request("/api/agents/" + agent.id, "PATCH", { status: "revoked" }), env);
+  assert.equal((await worker.fetch(request("/api/agents/" + agent.id, "PATCH", { status: "active" }), env)).status, 409);
 });

@@ -21,6 +21,14 @@ const PROVIDER_CATALOG = Object.freeze({
 });
 const SAFE_ERROR = "Provider request failed";
 const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read"]);
+const AGENT_ROLES = Object.freeze({
+  supervisor: ["ai:consult", "ai:providers:read"],
+  researcher: ["ai:consult", "ai:providers:read"],
+  analyst: ["ai:consult"],
+  worker: ["ai:consult"]
+});
+const ROLE_DEFAULT_LIMITS = Object.freeze({ supervisor: 100, researcher: 60, analyst: 40, worker: 20 });
+
 function constantTimeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
   let diff = 0;
@@ -41,14 +49,14 @@ async function authenticateAgent(request, env) {
   const match = /^Bearer (ma_live_([0-9a-f-]{36})\.([0-9a-f]{64}))$/i.exec(authorization);
   if (!match) return null;
   const token = match[1], credentialId = match[2];
-  const row = await env.DB.prepare("SELECT id, token_hash, scopes_json, expires_at, revoked_at FROM agent_credentials WHERE id = ?").bind(credentialId).first();
-  if (!row || row.revoked_at || Date.parse(row.expires_at) <= Date.now()) return null;
+  const row = await env.DB.prepare("SELECT c.id, c.token_hash, c.scopes_json, c.expires_at, c.revoked_at, c.agent_id, a.role, a.status AS agent_status FROM agent_credentials c JOIN agents a ON a.id = c.agent_id WHERE c.id = ?").bind(credentialId).first();
+  if (!row || row.revoked_at || row.agent_status !== "active" || Date.parse(row.expires_at) <= Date.now()) return null;
   const suppliedHash = await hashCredential(token);
   if (!constantTimeEqual(suppliedHash, row.token_hash)) return null;
   await env.DB.prepare("UPDATE agent_credentials SET last_used_at = ? WHERE id = ?").bind(now(), credentialId).run();
   let scopes = [];
   try { scopes = JSON.parse(row.scopes_json); } catch { return null; }
-  return { id: row.id, scopes };
+  return { id: row.id, agentId: row.agent_id, role: row.role, scopes };
 }
 function hasScope(identity, scope) {
   return Boolean(identity && Array.isArray(identity.scopes) && identity.scopes.includes(scope));
@@ -97,6 +105,20 @@ function buildNetwork(config) {
   }
   return network;
 }
+async function recordAgentViolation(env, identity, path) {
+  if (!identity?.agentId) return;
+  const timestamp = now();
+  await env.DB.prepare("INSERT INTO agent_security_events (id, agent_id, event_type, detail, created_at) VALUES (?, ?, 'scope.denied', ?, ?)")
+    .bind(id(), identity.agentId, String(path).slice(0, 160), timestamp).run();
+  const cutoff = new Date(Date.now() - 10 * 60_000).toISOString();
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS count FROM agent_security_events WHERE agent_id = ? AND event_type = 'scope.denied' AND created_at >= ?")
+    .bind(identity.agentId, cutoff).first();
+  if ((recent?.count || 0) >= 3) {
+    await env.DB.prepare("UPDATE agents SET status = 'suspended', updated_at = ?, suspension_reason = ? WHERE id = ? AND status = 'active'")
+      .bind(timestamp, "Automatic suspension: repeated scope violations", identity.agentId).run();
+    await recordEvent(env, "agent.auto_suspended", identity.agentId + ":scope-violations");
+  }
+}
 async function hashPrompt(prompt) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt));
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
@@ -111,16 +133,20 @@ async function handleApi(request, env) {
   const identity = isAdmin ? null : await authenticateAgent(request, env);
   if (!isAdmin && !identity) return json({ error: "Unauthorized" }, 401);
 
-  if (path.startsWith("/api/credentials") && !isAdmin) return json({ error: "Admin authorization required" }, 403);
+  if ((path.startsWith("/api/credentials") || path.startsWith("/api/agents")) && !isAdmin) return json({ error: "Admin authorization required" }, 403);
   if (path === "/api/credentials" && request.method === "POST") {
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
-    const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
-    const scopes = Array.isArray(body.scopes) ? [...new Set(body.scopes)] : [];
+    const agentId = typeof body.agentId === "string" ? body.agentId : "";
+    const agent = agentId ? await env.DB.prepare("SELECT id, name, role, status FROM agents WHERE id = ?").bind(agentId).first() : null;
+    if (!agent) return json({ error: "Register an agent before issuing credentials" }, 400);
+    if (agent.status !== "active") return json({ error: "Credentials can only be issued to active agents" }, 409);
+    const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 80) : agent.name;
+    const allowedScopes = AGENT_ROLES[agent.role] || [];
+    const scopes = Array.isArray(body.scopes) ? [...new Set(body.scopes)] : allowedScopes;
     const expiresInDays = Number.isInteger(body.expiresInDays) ? body.expiresInDays : 30;
-    if (!name) return json({ error: "A credential name is required" }, 400);
-    if (!scopes.length || scopes.length > CREDENTIAL_SCOPES.length || scopes.some(scope => !CREDENTIAL_SCOPES.includes(scope))) {
-      return json({ error: "One or more unsupported scopes were requested" }, 400);
+    if (!scopes.length || scopes.length > CREDENTIAL_SCOPES.length || scopes.some(scope => !allowedScopes.includes(scope))) {
+      return json({ error: "Requested scopes exceed this agent role's permissions" }, 403);
     }
     if (expiresInDays < 1 || expiresInDays > 365) return json({ error: "expiresInDays must be between 1 and 365" }, 400);
     const credentialId = id();
@@ -128,10 +154,10 @@ async function handleApi(request, env) {
     const createdAt = now();
     const expiresAt = new Date(Date.now() + expiresInDays * 86400_000).toISOString();
     const tokenHash = await hashCredential(token);
-    await env.DB.prepare("INSERT INTO agent_credentials (id, name, token_hash, scopes_json, created_at, expires_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)")
-      .bind(credentialId, name, tokenHash, JSON.stringify(scopes), createdAt, expiresAt).run();
+    await env.DB.prepare("INSERT INTO agent_credentials (id, agent_id, name, token_hash, scopes_json, created_at, expires_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)")
+      .bind(credentialId, agentId, name, tokenHash, JSON.stringify(scopes), createdAt, expiresAt).run();
     await recordEvent(env, "credential.created", credentialId + ":" + scopes.join(","));
-    return json({ credential: { id: credentialId, name, scopes, createdAt, expiresAt }, token, warning: "Copy this token now. It cannot be retrieved again." }, 201);
+    return json({ credential: { id: credentialId, agentId, name, role: agent.role, scopes, createdAt, expiresAt }, token, warning: "Copy this token now. It cannot be retrieved again." }, 201);
   }
   if (path === "/api/credentials" && request.method === "GET") {
     const result = await env.DB.prepare("SELECT id, name, scopes_json, created_at, expires_at, last_used_at, revoked_at FROM agent_credentials ORDER BY created_at DESC LIMIT 100").all();
@@ -149,8 +175,49 @@ async function handleApi(request, env) {
     return json({ id: credentialId, status: "revoked" });
   }
 
+  if (path === "/api/agents" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
+    const role = typeof body.role === "string" ? body.role : "";
+    const dailyLimit = Number.isInteger(body.dailyLimit) ? body.dailyLimit : ROLE_DEFAULT_LIMITS[role];
+    if (!name) return json({ error: "An agent name is required" }, 400);
+    if (!Object.hasOwn(AGENT_ROLES, role)) return json({ error: "Unsupported agent role" }, 400);
+    if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 200) return json({ error: "dailyLimit must be between 1 and 200 requests" }, 400);
+    const agentId = id(), timestamp = now();
+    await env.DB.prepare("INSERT INTO agents (id, name, role, status, daily_limit, created_at, updated_at, suspension_reason) VALUES (?, ?, ?, 'active', ?, ?, ?, NULL)")
+      .bind(agentId, name, role, dailyLimit, timestamp, timestamp).run();
+    await recordEvent(env, "agent.registered", agentId + ":" + role);
+    return json({ agent: { id: agentId, name, role, status: "active", dailyLimit, scopes: AGENT_ROLES[role], createdAt: timestamp } }, 201);
+  }
+  if (path === "/api/agents" && request.method === "GET") {
+    const result = await env.DB.prepare("SELECT id, name, role, status, daily_limit, created_at, updated_at, suspension_reason FROM agents ORDER BY created_at DESC LIMIT 100").all();
+    return json({ agents: (result.results || []).map(row => ({ id: row.id, name: row.name, role: row.role, status: row.status, dailyLimit: row.daily_limit, createdAt: row.created_at, updatedAt: row.updated_at, suspensionReason: row.suspension_reason, scopes: AGENT_ROLES[row.role] || [] })) });
+  }
+  if (path.startsWith("/api/agents/") && request.method === "PATCH") {
+    const agentId = path.slice("/api/agents/".length);
+    if (!/^[0-9a-f-]{36}$/i.test(agentId)) return json({ error: "Invalid agent id" }, 400);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const status = body.status;
+    if (!["active", "suspended", "revoked"].includes(status)) return json({ error: "status must be active, suspended, or revoked" }, 400);
+    const existing = await env.DB.prepare("SELECT id, status FROM agents WHERE id = ?").bind(agentId).first();
+    if (!existing) return json({ error: "Agent not found" }, 404);
+    if (existing.status === "revoked" && status !== "revoked") return json({ error: "Revoked agents cannot be reactivated" }, 409);
+    const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 200) : "";
+    const timestamp = now();
+    await env.DB.prepare("UPDATE agents SET status = ?, updated_at = ?, suspension_reason = ? WHERE id = ?")
+      .bind(status, timestamp, status === "active" ? null : (reason || (status === "revoked" ? "Revoked by administrator" : "Suspended by administrator")), agentId).run();
+    if (status === "revoked") await env.DB.prepare("UPDATE agent_credentials SET revoked_at = ? WHERE agent_id = ? AND revoked_at IS NULL").bind(timestamp, agentId).run();
+    await recordEvent(env, "agent.status.changed", agentId + ":" + status);
+    return json({ id: agentId, status, updatedAt: timestamp });
+  }
+
   if (path === "/api/ai/providers" && request.method === "GET") {
-    if (!isAdmin && !hasScope(identity, "ai:providers:read")) return json({ error: "Insufficient scope" }, 403);
+    if (!isAdmin && !hasScope(identity, "ai:providers:read")) {
+      await recordAgentViolation(env, identity, path);
+      return json({ error: "Insufficient scope" }, 403);
+    }
     const config = providerConfig(env);
     return json({ providers: config.map(({ id, type, model, configured }) => ({ id, type, model, configured, status: configured ? "ready" : "missing_credentials" })) });
   }
@@ -159,6 +226,17 @@ async function handleApi(request, env) {
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (!prompt || prompt.length > 10_000) return json({ error: "prompt must contain 1–10000 characters" }, 400);
+    if (!isAdmin) {
+      const usageDate = new Date().toISOString().slice(0, 10);
+      const agent = await env.DB.prepare("SELECT daily_limit, status FROM agents WHERE id = ?").bind(identity.agentId).first();
+      if (!agent || agent.status !== "active") return json({ error: "Agent is not active" }, 403);
+      const usage = await env.DB.prepare("INSERT INTO agent_usage (agent_id, usage_date, request_count) VALUES (?, ?, 1) ON CONFLICT(agent_id, usage_date) DO UPDATE SET request_count = request_count + 1 WHERE request_count < ? RETURNING request_count")
+        .bind(identity.agentId, usageDate, agent.daily_limit).first();
+      if (!usage) {
+        await recordEvent(env, "agent.quota.exceeded", identity.agentId + ":" + usageDate);
+        return json({ error: "Daily agent request limit reached", limit: agent.daily_limit, usageDate }, 429);
+      }
+    }
     const config = providerConfig(env);
     const network = buildNetwork(config);
     const available = network.list().map(provider => provider.id);
@@ -188,7 +266,7 @@ async function handleApi(request, env) {
       return json({ runId, status: "failed", error: error.code || "PROVIDER_FAILURE", failures, createdAt }, 502);
     }
   }
-  if (!isAdmin) return json({ error: "Insufficient scope" }, 403);
+  if (!isAdmin) { await recordAgentViolation(env, identity, path); return json({ error: "Insufficient scope" }, 403); }
 
   if (path.startsWith("/api/ai/runs/") && request.method === "GET") {
     const runId = path.slice("/api/ai/runs/".length);
