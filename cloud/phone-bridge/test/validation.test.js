@@ -22,3 +22,9 @@ test("validates bounded swipe duration and text length", () => {
   assert.equal(validateAction("type_text", { text: "hello" }), null);
   assert.equal(validateAction("type_text", { text: "x".repeat(501) }), "TEXT_INVALID");
 });
+
+test("command creation must never accept caller-supplied approval as authorization", async () => {
+  const source = await (await import("node:fs/promises")).readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.match(source, /const approved = false;/);
+  assert.match(source, /Never trust a caller-supplied approved flag/);
+});
