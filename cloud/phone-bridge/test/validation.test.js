@@ -32,6 +32,6 @@ test("command creation must never accept caller-supplied approval as authorizati
 test("admin approval route requires the backend admin credential", async () => {
   const source = await (await import("node:fs/promises")).readFile(new URL("../src/index.js", import.meta.url), "utf8");
   assert.match(source, /adminApproveMatch/);
-  assert.match(source, /if \(!admin\(request, env\)\) return json\(\{ error: "UNAUTHORIZED" \}, 401\)/);
+  assert.ok(source.includes(`if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401)`));
   assert.doesNotMatch(source, /MA_PHONE_BRIDGE_APPROVAL_TOKEN/);
 });
