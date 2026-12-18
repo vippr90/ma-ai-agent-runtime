@@ -60,3 +60,22 @@ test("duplicate providers and unknown selected providers are rejected", async ()
   assert.throws(() => network.register(provider), /already registered/);
   assert.rejects(() => network.consult({ prompt: "x", providers: ["missing"] }), /Unknown provider/);
 });
+
+test("Gemini adapter never places its API key in the request URL", async () => {
+  let observed;
+  const client = new AIProviderClient({
+    id: "gemini-test", type: "gemini", baseUrl: "https://generativelanguage.googleapis.com",
+    model: "gemini-test-model", apiKey: "sensitive-key",
+    fetchImpl: async (url, options) => {
+      observed = { url, headers: options.headers };
+      return { ok: true, status: 200, text: async () => JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "safe response" }] } }]
+      }) };
+    }
+  });
+  const result = await client.complete({ prompt: "test" });
+  assert.equal(result.text, "safe response");
+  assert.equal(observed.url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-test-model:generateContent");
+  assert.equal(observed.url.includes("sensitive-key"), false);
+  assert.equal(observed.headers["x-goog-api-key"], "sensitive-key");
+});
