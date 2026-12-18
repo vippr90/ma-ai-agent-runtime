@@ -149,3 +149,33 @@ Security properties:
 - Memory search uses a parameterized query and bounded result count. It cannot write or delete memory.
 
 This is the first gateway slice, not a general-purpose plugin executor. Additional tools and skills must be registered individually with explicit schemas, role grants, resource limits and tests before they are exposed.
+
+
+## MA Agent Skill Runtime
+
+Skills are versioned, declarative workflows. They do not download or execute arbitrary source code. Every step resolves to an existing Tool Gateway allowlist entry and is re-authorized for the calling Agent role at execution time.
+
+Credential scope:
+- `skills:run` — discover and execute the role-approved skill catalog.
+
+Endpoints:
+- `GET /api/agent/skills` — list skills available to the authenticated Agent role.
+- `POST /api/agent/skills/run` — body: `{ "skill": "memory.recall", "input": { "query": "MA Core" } }`.
+
+Initial built-in skills (version 1.0.0):
+| Skill | Roles | Steps | Purpose |
+| --- | --- | ---: | --- |
+| `memory.recall` | supervisor, researcher, analyst | 1 | Bounded read-only memory search |
+| `system.clock-check` | all roles | 1 | Current UTC timestamp |
+| `context.snapshot` | supervisor, researcher, analyst | 2 | Memory lookup plus timestamp |
+
+Runtime controls:
+- Skill inputs are strict schemas; unknown fields and invalid values are rejected.
+- Each skill is limited to the statically declared plan (maximum 2 steps in the initial catalog).
+- Every underlying tool step is validated again by Tool Gateway and consumes the Agent's existing daily quota.
+- Memory results are read-only, limited to 10 entries, and each content field is truncated to 2,000 characters.
+- Skill completion and tool invocations are written to the audit event stream.
+- There is no dynamic code loading, shell execution, filesystem access, arbitrary HTTP, or arbitrary SQL.
+- Skill versions are immutable in the runtime catalog; publishing a changed workflow requires an explicit source change, review and deployment.
+
+The initial runtime is a safe declarative execution slice, not yet a general plugin/third-party skill installer. Future extensions must include admin approval, signed provenance, version pinning, dependency review, and isolated execution before untrusted code is considered.
