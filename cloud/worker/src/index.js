@@ -1,6 +1,6 @@
 import { AIProviderClient } from "../../../src/provider-client.js";
 import { MultiIntelligenceNetwork } from "../../../src/multi-intelligence.js";
-import { validateTaskPlan } from "../../../src/task-orchestrator.js";
+import { validateTaskConfig, validateTaskPlan } from "../../../src/task-orchestrator.js";
 import { listToolsForRole, validateToolCall } from "../../../src/tool-gateway.js";
 import { getBuiltinSkillManifest, listSkillsForRole, validateSkillRun } from "../../../src/skill-runtime.js";
 import { hashSkillManifest, validateSkillManifest, validateSkillTransition } from "../../../src/skill-governance.js";
@@ -188,12 +188,13 @@ async function executeTask(env, taskId) {
     try {
       const cfg = JSON.parse(claimed.config_json || "{}");
       const available = network.list().map(provider => provider.id);
-      const selected = Array.isArray(cfg.providers) ? cfg.providers.filter(id => available.includes(id)) : available;
-      if (!selected.length) throw new Error("NO_CONFIGURED_PROVIDERS");
+      const checkedConfig = validateTaskConfig({ providers: cfg.providers, minResponses: cfg.minResponses }, available);
+      if (!checkedConfig.valid) throw Object.assign(new Error(checkedConfig.error), { code: checkedConfig.error });
+      const selected = checkedConfig.config.providers;
       const result = await network.consult({
         prompt: taskContext,
         providers: selected,
-        minResponses: Math.min(Number.isInteger(cfg.minResponses) ? cfg.minResponses : 1, selected.length),
+        minResponses: checkedConfig.config.minResponses,
         system: ROLE_SYSTEM[agent.role] || ROLE_SYSTEM.worker,
         maxTokens: 1024
       });
@@ -532,13 +533,18 @@ async function handleApi(request, env) {
     if (!title) return json({ error: "A task title is required" }, 400);
     const planValidation = validateTaskPlan(steps);
     if (!planValidation.valid) return json({ error: planValidation.error }, 400);
+    let availableProviders;
+    try { availableProviders = buildNetwork(providerConfig(env)).list().map(provider => provider.id); }
+    catch { return json({ error: "Configured provider network is unavailable" }, 503); }
+    const checkedConfig = validateTaskConfig({ providers: body.providers, minResponses: body.minResponses }, availableProviders);
+    if (!checkedConfig.valid) return json({ error: checkedConfig.error }, 400);
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
       const agent = await env.DB.prepare("SELECT id, status FROM agents WHERE id = ?").bind(step.agentId).first();
       if (!agent || agent.status !== "active") return json({ error: "Every step must be assigned to an active registered Agent" }, 400);
     }
     const timestamp = now(), taskId = id();
-    const config = { providers: Array.isArray(body.providers) ? body.providers.slice(0, 7) : undefined, minResponses: Number.isInteger(body.minResponses) ? body.minResponses : 1 };
+    const config = checkedConfig.config;
     await env.DB.prepare("INSERT INTO tasks (id, title, description, status, created_at, updated_at, orchestrated, config_json, result_summary, lease_until) VALUES (?, ?, ?, 'queued', ?, ?, 1, ?, NULL, NULL)")
       .bind(taskId, title, description, timestamp, timestamp, JSON.stringify(config)).run();
     for (let i = 0; i < steps.length; i++) {
