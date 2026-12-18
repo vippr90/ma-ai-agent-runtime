@@ -9,14 +9,24 @@ import worker from "../cloud/worker/src/index.js";
 
 function fakeDb() {
   const writes = [], credentials = [], agents = [], securityEvents = [], usage = new Map();
+  const skillRegistry = [
+    { id: "memory.recall", version: "1.0.0", manifest_hash: "ce36f5366c99ca154a5190cf39b3552a6dc009d21157272c03368da4e22780d5", status: "approved" },
+    { id: "system.clock-check", version: "1.0.0", manifest_hash: "e9e43298d5048ac31278f836f13873d3c64d1990a6afceed137a9229669b403a", status: "approved" },
+    { id: "context.snapshot", version: "1.0.0", manifest_hash: "1712e5d134dc215f25be6eb05fc7e077ea2056fa2860ab4f18be868a42f851d7", status: "approved" }
+  ];
   return {
-    writes, credentials, agents, securityEvents, usage,
+    writes, credentials, agents, securityEvents, usage, skillRegistry,
     prepare(sql) {
       let values = [];
       return {
         bind(...args) { values = args; return this; },
         async run() {
           writes.push({ sql, values });
+          if (sql.includes("INSERT INTO skill_registry")) skillRegistry.push({ id: values[0], version: values[1], title: values[2], description: values[3], roles_json: values[4], source_url: values[5], license: values[6], manifest_json: values[7], manifest_hash: values[8], status: "pending", submitted_by: values[9], created_at: values[10] });
+          if (sql.includes("UPDATE skill_registry SET status")) {
+            const row = skillRegistry.find(item => item.id === values[4] && item.version === values[5]);
+            if (row) { row.status = values[0]; row.reviewed_by = values[1]; row.review_reason = values[2]; row.reviewed_at = values[3]; }
+          }
           if (sql.includes("INSERT INTO agents")) agents.push({ id: values[0], name: values[1], role: values[2], status: "active", daily_limit: values[3], created_at: values[4], updated_at: values[5], suspension_reason: null });
           if (sql.includes("INSERT INTO agent_credentials")) credentials.push({ id: values[0], agent_id: values[1], name: values[2], token_hash: values[3], scopes_json: values[4], created_at: values[5], expires_at: values[6], last_used_at: null, revoked_at: null });
           if (sql.includes("UPDATE agent_credentials SET revoked_at")) {
@@ -45,6 +55,7 @@ function fakeDb() {
             const a = c && agents.find(item => item.id === c.agent_id);
             return c && a ? { ...c, role: a.role, agent_status: a.status } : null;
           }
+          if (sql.includes("FROM skill_registry WHERE id")) return skillRegistry.find(item => item.id === values[0] && item.version === values[1]) || null;
           if (sql.includes("FROM agents WHERE id")) return agents.find(item => item.id === values[0]) || null;
           if (sql.includes("SELECT daily_limit, status FROM agents")) {
             const a = agents.find(item => item.id === values[0]);
@@ -61,6 +72,7 @@ function fakeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("FROM skill_registry")) return { results: skillRegistry };
           if (sql.includes("FROM agent_credentials")) return { results: credentials.map(({ token_hash, ...item }) => item) };
           if (sql.includes("FROM agents")) return { results: agents };
           return { results: [] };

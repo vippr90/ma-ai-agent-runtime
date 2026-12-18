@@ -33,6 +33,10 @@ const SKILLS = Object.freeze({
   })
 });
 
+export function getBuiltinSkillManifest(skillId) {
+  return SKILLS[skillId] || null;
+}
+
 export function listSkillsForRole(role) {
   return Object.values(SKILLS)
     .filter(skill => skill.roles.includes(role))

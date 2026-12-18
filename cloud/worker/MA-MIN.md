@@ -181,3 +181,22 @@ Runtime controls:
 - Skill versions are immutable in the runtime catalog; publishing a changed workflow requires an explicit source change, review and deployment.
 
 The initial runtime is a safe declarative execution slice, not yet a general plugin/third-party skill installer. Future extensions must include admin approval, signed provenance, version pinning, dependency review, and isolated execution before untrusted code is considered.
+
+
+## MA Skill Governance & Registry
+
+Migration: `0004_skill_governance.sql`.
+
+- Every submitted manifest is metadata-only and starts in `pending`; provenance must be a GitHub repository URL and a declared SPDX-like license identifier.
+- The accepted manifest schema is intentionally small: identity/version, title/description, roles, provenance, license, and up to five declarative steps.
+- Steps are restricted to the existing read-only `system.time` and `memory.search` tools. No shell, arbitrary URL fetch, filesystem, dynamic JavaScript, package install, or executable payload is accepted.
+- Registry reviewers can inspect the registry. Only the administrator can approve, quarantine, suspend, or revoke an entry through the review endpoint. Revoked entries cannot be re-approved.
+- Built-in skills are seeded as approved with SHA-256 fingerprints. At listing and execution time the Worker recomputes the code-pinned built-in manifest hash and requires an exact match with the approved registry row. Missing, non-approved, or changed manifests fail closed.
+- Community submissions are not dynamically executable, even after approval. They remain metadata records until a separately reviewed static implementation is added to the codebase and covered by tests.
+
+Endpoints (administrator or Supervisor for read/submission; administrator only for review):
+- `GET /api/skills/registry`
+- `POST /api/skills/registry` — submit a manifest; response status is `pending`.
+- `POST /api/skills/registry/{skillId}/{version}/review` — body `{"status":"approved|quarantined|suspended|revoked","reason":"..." }`.
+
+This is a governance gate, not an untrusted-code sandbox. Never install or execute community Skill code as part of discovery or review.

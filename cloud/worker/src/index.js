@@ -2,7 +2,8 @@ import { AIProviderClient } from "../../../src/provider-client.js";
 import { MultiIntelligenceNetwork } from "../../../src/multi-intelligence.js";
 import { validateTaskPlan } from "../../../src/task-orchestrator.js";
 import { listToolsForRole, validateToolCall } from "../../../src/tool-gateway.js";
-import { listSkillsForRole, validateSkillRun } from "../../../src/skill-runtime.js";
+import { getBuiltinSkillManifest, listSkillsForRole, validateSkillRun } from "../../../src/skill-runtime.js";
+import { hashSkillManifest, validateSkillManifest, validateSkillTransition } from "../../../src/skill-governance.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -361,12 +362,64 @@ async function handleApi(request, env) {
       return json({ runId, status: "failed", error: error.code || "PROVIDER_FAILURE", failures, createdAt }, 502);
     }
   }
+  if (path === "/api/skills/registry" || path.startsWith("/api/skills/registry/")) {
+    const reviewer = isAdmin || identity?.role === "supervisor";
+    if (!reviewer) return json({ error: "Skill governance access required" }, 403);
+    if (path === "/api/skills/registry" && request.method === "GET") {
+      const rows = await env.DB.prepare("SELECT id, version, title, description, roles_json, source_url, license, manifest_hash, status, submitted_by, reviewed_by, review_reason, created_at, reviewed_at FROM skill_registry ORDER BY created_at DESC LIMIT 100").all();
+      return json({ skills: rows.results || [], policy: "pending by default; approval required; code execution is never loaded from registry manifests" });
+    }
+    if (path === "/api/skills/registry" && request.method === "POST") {
+      let body;
+      try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+      const checked = validateSkillManifest(body);
+      if (!checked.valid) return json({ error: checked.error }, 400);
+      const manifest = checked.manifest;
+      const manifestHash = await hashSkillManifest(manifest);
+      const timestamp = now();
+      try {
+        await env.DB.prepare("INSERT INTO skill_registry (id,version,title,description,roles_json,source_url,license,manifest_json,manifest_hash,status,submitted_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)")
+          .bind(manifest.id, manifest.version, manifest.title, manifest.description, JSON.stringify(manifest.roles), manifest.sourceUrl, manifest.license, JSON.stringify(manifest), manifestHash, isAdmin ? "admin" : identity.agentId, timestamp).run();
+      } catch {
+        return json({ error: "SKILL_VERSION_ALREADY_REGISTERED" }, 409);
+      }
+      await recordEvent(env, "skill.submitted", manifest.id + "@" + manifest.version);
+      return json({ id: manifest.id, version: manifest.version, status: "pending", manifestHash }, 201);
+    }
+    const reviewMatch = path.match(/^\/api\/skills\/registry\/([^/]+)\/([^/]+)\/review$/);
+    if (reviewMatch && request.method === "POST") {
+      if (!isAdmin) return json({ error: "Administrator approval required" }, 403);
+      let body;
+      try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+      const skillId = decodeURIComponent(reviewMatch[1]);
+      const version = decodeURIComponent(reviewMatch[2]);
+      const row = await env.DB.prepare("SELECT status FROM skill_registry WHERE id = ? AND version = ?").bind(skillId, version).first();
+      if (!row) return json({ error: "SKILL_NOT_FOUND" }, 404);
+      const transition = validateSkillTransition(row.status, body.status, "admin");
+      if (!transition.valid) return json({ error: transition.error }, 409);
+      const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 500) : "";
+      const timestamp = now();
+      await env.DB.prepare("UPDATE skill_registry SET status = ?, reviewed_by = 'admin', review_reason = ?, reviewed_at = ? WHERE id = ? AND version = ?")
+        .bind(transition.status, reason, timestamp, skillId, version).run();
+      await recordEvent(env, "skill.reviewed", skillId + "@" + version + ":" + transition.status);
+      return json({ id: skillId, version, status: transition.status, reviewedAt: timestamp });
+    }
+    return json({ error: "Not found" }, 404);
+  }
+
   if ((path === "/api/agent/skills" || path === "/api/agent/skills/run") && !hasScope(identity, "skills:run")) {
     if (!isAdmin) await recordAgentViolation(env, identity, path);
     return json({ error: "Insufficient scope" }, 403);
   }
   if (path === "/api/agent/skills" && request.method === "GET") {
-    return json({ skills: listSkillsForRole(identity.role), policy: "versioned, declarative, bounded, tool-gateway enforced" });
+    const visible = [];
+    for (const skill of listSkillsForRole(identity.role)) {
+      const row = await env.DB.prepare("SELECT manifest_hash, status FROM skill_registry WHERE id = ? AND version = ?").bind(skill.id, skill.version).first();
+      const manifest = getBuiltinSkillManifest(skill.id);
+      const fingerprint = manifest ? await hashSkillManifest(manifest) : null;
+      if (row?.status === "approved" && row.manifest_hash === fingerprint) visible.push(skill);
+    }
+    return json({ skills: visible, policy: "approved registry entries only; source-pinned built-ins; declarative and tool-gateway enforced" });
   }
   if (path === "/api/agent/skills/run" && request.method === "POST") {
     let body;
@@ -375,6 +428,13 @@ async function handleApi(request, env) {
     if (!checked.valid) {
       if (checked.error === "SKILL_FORBIDDEN") await recordAgentViolation(env, identity, "skill:" + String(body.skill).slice(0, 80));
       return json({ error: checked.error }, checked.error === "SKILL_FORBIDDEN" ? 403 : checked.error === "SKILL_NOT_FOUND" ? 404 : 400);
+    }
+    const registryEntry = await env.DB.prepare("SELECT manifest_hash, status FROM skill_registry WHERE id = ? AND version = ?").bind(checked.skill.id, checked.skill.version).first();
+    const builtinManifest = getBuiltinSkillManifest(checked.skill.id);
+    const actualHash = builtinManifest ? await hashSkillManifest(builtinManifest) : null;
+    if (!registryEntry || registryEntry.status !== "approved" || registryEntry.manifest_hash !== actualHash) {
+      await recordEvent(env, "skill.blocked_by_governance", identity.agentId + ":" + checked.skill.id);
+      return json({ error: "SKILL_NOT_APPROVED_OR_INTEGRITY_MISMATCH" }, 403);
     }
     const agent = await env.DB.prepare("SELECT status, daily_limit FROM agents WHERE id = ?").bind(identity.agentId).first();
     if (!agent || agent.status !== "active") return json({ error: "Agent is not active" }, 403);
