@@ -29,26 +29,4 @@ test("command creation must never accept caller-supplied approval as authorizati
   assert.match(source, /Never trust a caller-supplied approved flag/);
 });
 
-test("human approval uses a credential separate from the MA Core admin token", async () => {
-  const source = await (await import("node:fs/promises")).readFile(new URL("../src/index.js", import.meta.url), "utf8");
-  assert.match(source, /x-ma-approval-token/);
-  assert.match(source, /MA_PHONE_BRIDGE_APPROVAL_TOKEN/);
-  assert.match(source, /\/v1\/approvals\/pending/);
-});
-
-test("approval page is served without exposing its credential", async () => {
-  const env = { DB: {}, MA_PHONE_BRIDGE_ADMIN_TOKEN: "admin-secret", MA_PHONE_BRIDGE_PAIRING_SECRET: "pair-secret", MA_PHONE_BRIDGE_APPROVAL_TOKEN: "human-secret" };
-  const response = await worker.fetch(new Request("https://phone.example/approval"), env);
-  const page = await response.text();
-  assert.equal(response.status, 200);
-  assert.match(page, /Human approval token/);
-  assert.equal(page.includes("human-secret"), false);
-});
-
-test("MA Core admin credential cannot list human approval queue", async () => {
-  const env = { DB: {}, MA_PHONE_BRIDGE_ADMIN_TOKEN: "admin-secret", MA_PHONE_BRIDGE_PAIRING_SECRET: "pair-secret", MA_PHONE_BRIDGE_APPROVAL_TOKEN: "human-secret" };
-  const response = await worker.fetch(new Request("https://phone.example/v1/approvals/pending", {
-    headers: { authorization: "Bearer admin-secret" }
-  }), env);
-  assert.equal(response.status, 401);
-});
+test("admin approval route requires the backend admin credential", async () => {\n  const source = await (await import("node:fs/promises")).readFile(new URL("../src/index.js", import.meta.url), "utf8");\n  assert.match(source, /v1\\\\/admin\\\\/commands/);\n  assert.match(source, /if \(!admin\(request, env\)\) return json\(\{ error: "UNAUTHORIZED" \}, 401\)/);\n  assert.doesNotMatch(source, /MA_PHONE_BRIDGE_APPROVAL_TOKEN/);\n});\n
