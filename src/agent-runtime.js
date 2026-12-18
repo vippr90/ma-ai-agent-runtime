@@ -57,6 +57,13 @@ export class AgentRuntime {
       const index = state.index;
       const step = state.steps[index];
       const tool = this.tools.get(step.tool);
+      // Never expose the executable tool object to a policy provider.
+      const policyTool = Object.freeze({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        tags: Object.freeze([...tool.tags])
+      });
       let decision;
 
       try {
@@ -70,7 +77,7 @@ export class AgentRuntime {
             }, this.policyTimeoutMs);
           });
           const evaluation = Promise.resolve().then(() =>
-            this.policy.evaluate(tool, { taskId: state.taskId, approval, signal: controller.signal })
+            this.policy.evaluate(policyTool, { taskId: state.taskId, approval, signal: controller.signal })
           );
           decision = normalizePolicyDecision(await Promise.race([evaluation, timeout]));
         } finally {
