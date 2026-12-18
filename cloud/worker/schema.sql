@@ -42,6 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_runs_created_at ON ai_runs(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS agent_credentials (
   id TEXT PRIMARY KEY,
+  agent_id TEXT,
   name TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,
   scopes_json TEXT NOT NULL,
@@ -52,8 +53,6 @@ CREATE TABLE IF NOT EXISTS agent_credentials (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_credentials_created_at ON agent_credentials(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_credentials_expiry ON agent_credentials(expires_at);
-
-ALTER TABLE agent_credentials ADD COLUMN agent_id TEXT;
 
 CREATE TABLE IF NOT EXISTS agents (
   id TEXT PRIMARY KEY,
