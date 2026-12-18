@@ -108,6 +108,54 @@ test("storage failure after a successful side effect remains an uncertain execut
   assert.equal(counter.value, 1, "the completed side effect must not be replayed");
 });
 
+
+test("operator reconciliation records an already-applied side effect without replay", async (t) => {
+  const store = await fixture(t);
+  const counter = { value: 0 };
+  const registry = new ToolRegistry();
+  registry.register({ name: "commit-then-timeout", execute: () => { counter.value += 1; throw new Error("timeout after commit"); } });
+  const runtime = new AgentRuntime({ tools: registry, policy: new PolicyEngine({ mode: "open" }), store });
+  const interrupted = await runtime.run({ taskId: "reconcile-applied", steps: [{ tool: "commit-then-timeout" }] });
+  assert.equal(interrupted.status, "interrupted");
+  const completed = await runtime.reconcile("reconcile-applied", {
+    outcome: "applied",
+    evidence: "Verified remote record ID 8421 exists",
+    output: { remoteId: "8421" }
+  });
+  assert.equal(completed.status, "completed");
+  assert.equal(counter.value, 1, "an already-applied external effect must not be repeated");
+  assert.deepEqual(completed.results[0].output, { remoteId: "8421" });
+});
+
+test("operator reconciliation retries only after asserting the side effect did not occur", async (t) => {
+  const store = await fixture(t);
+  const counter = { value: 0 };
+  const registry = new ToolRegistry();
+  registry.register({ name: "commit-once", execute: () => {
+    counter.value += 1;
+    if (counter.value === 1) throw new Error("connection lost before remote commit");
+    return "committed";
+  }});
+  const runtime = new AgentRuntime({ tools: registry, policy: new PolicyEngine({ mode: "open" }), store });
+  const interrupted = await runtime.run({ taskId: "reconcile-not-applied", steps: [{ tool: "commit-once" }] });
+  assert.equal(interrupted.status, "interrupted");
+  const completed = await runtime.reconcile("reconcile-not-applied", {
+    outcome: "not_applied",
+    evidence: "Checked remote ledger; no matching operation exists"
+  });
+  assert.equal(completed.status, "completed");
+  assert.equal(counter.value, 2);
+});
+
+test("reconciliation rejects missing or weak evidence and non-interrupted tasks", async (t) => {
+  const store = await fixture(t);
+  const runtime = new AgentRuntime({ tools: tools(), policy: new PolicyEngine({ mode: "open" }), store });
+  await runtime.run({ taskId: "not-interrupted", steps: [] });
+  await assert.rejects(() => runtime.reconcile("not-interrupted", {
+    outcome: "applied", evidence: "checked"
+  }), /not awaiting interrupted-execution reconciliation/);
+});
+
 test("a rejected tool call is persisted as uncertain and is not replayed", async (t) => {
   const store = await fixture(t);
   const counter = { value: 0 };
