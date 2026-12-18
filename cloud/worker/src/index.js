@@ -270,7 +270,7 @@ async function handleApi(request, env) {
     await recordEvent(env, "phone_bridge.command.requested", data.command?.id || "unknown");
     return json(data, response.status);
   }
-  const phoneBridgeApproveMatch = path.match(/^\\/api\\/phone-bridge\\/commands\\/([0-9a-f-]{36})\\/approve$/i);
+  const phoneBridgeApproveMatch = path.match(/^\/api\/phone-bridge\/commands\/([0-9a-f-]{36})\/approve$/i);
   if (phoneBridgeApproveMatch && request.method === "POST") {
     if (!env.MA_PHONE_BRIDGE_ADMIN_TOKEN) return json({ error: "PHONE_BRIDGE_NOT_CONFIGURED" }, 503);
     const response = await phoneBridgeFetch(env, "/v1/admin/commands/" + phoneBridgeApproveMatch[1] + "/approve", {
