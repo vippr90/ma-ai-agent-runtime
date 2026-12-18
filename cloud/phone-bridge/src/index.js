@@ -61,17 +61,9 @@ export function validateAction(action, payload) {
   return null;
 }
 async function handle(request, env) {
-  if (!env.DB || !env.MA_PHONE_BRIDGE_ADMIN_TOKEN || !env.MA_PHONE_BRIDGE_PAIRING_SECRET || !env.MA_PHONE_BRIDGE_APPROVAL_TOKEN) return json({ error: "SERVICE_NOT_CONFIGURED" }, 503);
+  if (!env.DB || !env.MA_PHONE_BRIDGE_ADMIN_TOKEN || !env.MA_PHONE_BRIDGE_PAIRING_SECRET) return json({ error: "SERVICE_NOT_CONFIGURED" }, 503);
   const path = new URL(request.url).pathname;
-  if (request.method === "GET" && path === "/approval") {
-    const page = `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MA PhoneBridge approvals</title><style>body{font:16px system-ui;max-width:760px;margin:32px auto;padding:0 16px;background:#101820;color:#eef4f7}input,button{font:inherit;padding:12px;border-radius:8px;border:1px solid #52616b}input{width:100%;box-sizing:border-box;background:#182630;color:white;margin:8px 0}button{background:#d7e7f0;color:#10202a;cursor:pointer;margin:6px 0}.item{border:1px solid #52616b;border-radius:12px;padding:14px;margin:12px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#182630;padding:10px;border-radius:8px}.muted{color:#aabac4}</style><h1>MA PhoneBridge</h1><p class="muted">Review each requested phone action before it is delivered. This page does not execute commands itself.</p><label>Human approval token</label><input id="token" type="password" autocomplete="off" placeholder="Paste approval token"><button id="load">Load pending requests</button><p id="status" class="muted"></p><main id="items"></main><script>
-const token=document.getElementById('token'),status=document.getElementById('status'),items=document.getElementById('items');
-token.value=sessionStorage.getItem('approvalToken')||'';
-document.getElementById('load').onclick=load;
-async function load(){const t=token.value.trim();if(!t){status.textContent='Enter the approval token first.';return;}sessionStorage.setItem('approvalToken',t);status.textContent='Loading…';items.replaceChildren();try{const r=await fetch('/v1/approvals/pending',{headers:{'x-ma-approval-token':t}});const d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');status.textContent=d.commands.length?d.commands.length+' pending request(s)':'No pending requests.';for(const c of d.commands){const card=document.createElement('section');card.className='item';const h=document.createElement('h3');h.textContent=c.action+' — '+c.deviceName;const meta=document.createElement('p');meta.className='muted';meta.textContent='Expires: '+c.expiresAt;const pre=document.createElement('pre');pre.textContent=JSON.stringify(c.payload,null,2);const b=document.createElement('button');b.textContent='Approve this action';b.onclick=async()=>{if(!confirm('Approve '+c.action+' on '+c.deviceName+'?'))return;b.disabled=true;try{const a=await fetch('/v1/commands/'+encodeURIComponent(c.id)+'/approve',{method:'POST',headers:{'x-ma-approval-token':t}});const result=await a.json();if(!a.ok)throw Error(result.error||'Approval failed');card.remove();status.textContent='Approved. Refresh to see remaining requests.';}catch(e){status.textContent=e.message;b.disabled=false;}};card.append(h,meta,pre,b);items.append(card);}}catch(e){status.textContent=e.message;}}
-</script></html>`;
-    return new Response(page, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
-  }
+  if (request.method === "GET" && path === "/approval") return json({ error: "APPROVAL_MOVED_TO_MA_CORE_CONSOLE" }, 410);
   if (request.method === "GET" && path === "/v1/health") {
     return json({ ok: true, service: "ma-phone-bridge", architecture: "cloud-first-adb-free", timestamp: now() });
   }
@@ -92,6 +84,17 @@ async function load(){const t=token.value.trim();if(!t){status.textContent='Ente
     if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
     const rows = await env.DB.prepare("SELECT id,name,platform,app_version,status,last_seen_at,created_at FROM phone_devices ORDER BY created_at DESC LIMIT 100").all();
     return json({ devices: rows.results || [] });
+  }
+  const adminApproveMatch = path.match(/^\\/v1\\/admin\\/commands\\/([0-9a-f-]{36})\\/approve$/i);
+  if (request.method === "POST" && adminApproveMatch) {
+    if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
+    const timestamp = now();
+    const row = await env.DB.prepare(
+      "UPDATE phone_commands SET status='queued',approved_by='ma-core-admin',approved_at=? WHERE id=? AND status='awaiting_approval' AND expires_at>? RETURNING id,device_id,action"
+    ).bind(timestamp, adminApproveMatch[1], timestamp).first();
+    if (!row) return json({ error: "COMMAND_NOT_APPROVABLE" }, 409);
+    await event(env, "command.approved", row.device_id, row.id, "ma-core-admin:" + row.action);
+    return json({ id: row.id, status: "queued", approvedBy: "ma-core-admin" });
   }
   if (request.method === "POST" && path === "/v1/commands") {
     if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
@@ -114,22 +117,6 @@ async function load(){const t=token.value.trim();if(!t){status.textContent='Ente
       "admin", approved ? "admin" : null, timestamp, approved ? timestamp : null, expiresAt).run();
     await event(env, approved ? "command.queued" : "command.awaiting_approval", device.id, commandId, action);
     return json({ command: { id: commandId, deviceId: device.id, action, status: approved ? "queued" : "awaiting_approval", expiresAt } }, 201);
-  }
-  if (request.method === "GET" && path === "/v1/approvals/pending") {
-    if (!constantTimeEqual(request.headers.get("x-ma-approval-token") || "", env.MA_PHONE_BRIDGE_APPROVAL_TOKEN)) return json({ error: "UNAUTHORIZED" }, 401);
-    const rows = await env.DB.prepare("SELECT c.id,c.device_id,d.name AS device_name,c.action,c.payload_json,c.created_at,c.expires_at FROM phone_commands c JOIN phone_devices d ON d.id=c.device_id WHERE c.status='awaiting_approval' AND c.expires_at>? ORDER BY c.created_at LIMIT 50").bind(now()).all();
-    return json({ commands: (rows.results || []).map(row => ({ id: row.id, deviceId: row.device_id, deviceName: row.device_name, action: row.action, payload: JSON.parse(row.payload_json), createdAt: row.created_at, expiresAt: row.expires_at })) });
-  }
-  const approveMatch = path.match(/^\/v1\/commands\/([0-9a-f-]{36})\/approve$/i);
-  if (request.method === "POST" && approveMatch) {
-    if (!constantTimeEqual(request.headers.get("x-ma-approval-token") || "", env.MA_PHONE_BRIDGE_APPROVAL_TOKEN)) return json({ error: "APPROVAL_REQUIRED" }, 401);
-    const timestamp = now();
-    const row = await env.DB.prepare(
-      "UPDATE phone_commands SET status='queued',approved_by='admin',approved_at=? WHERE id=? AND status='awaiting_approval' AND expires_at>? RETURNING id,device_id,action"
-    ).bind(timestamp, approveMatch[1], timestamp).first();
-    if (!row) return json({ error: "COMMAND_NOT_APPROVABLE" }, 409);
-    await event(env, "command.approved", row.device_id, row.id, row.action);
-    return json({ id: row.id, status: "queued" });
   }
   const stopMatch = path.match(/^\/v1\/admin\/devices\/([0-9a-f-]{36})\/stop$/i);
   if (request.method === "POST" && stopMatch) {
