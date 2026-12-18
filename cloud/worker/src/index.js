@@ -1,5 +1,6 @@
 import { AIProviderClient } from "../../../src/provider-client.js";
 import { MultiIntelligenceNetwork } from "../../../src/multi-intelligence.js";
+import { validateTaskPlan } from "../../../src/task-orchestrator.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -127,8 +128,8 @@ const ROLE_SYSTEM = Object.freeze({
 });
 async function executeTask(env, taskId) {
   const timestamp = now();
-  const claimed = await env.DB.prepare("UPDATE tasks SET status = 'running', updated_at = ?, lease_until = ? WHERE id = ? AND orchestrated = 1 AND status = 'queued' RETURNING id, title, description, config_json")
-    .bind(timestamp, new Date(Date.now() + 5 * 60_000).toISOString(), taskId).first();
+  const claimed = await env.DB.prepare("UPDATE tasks SET status = 'running', updated_at = ?, lease_until = ? WHERE id = ? AND orchestrated = 1 AND (status = 'queued' OR (status = 'running' AND lease_until < ?)) RETURNING id, title, description, config_json")
+    .bind(timestamp, new Date(Date.now() + 5 * 60_000).toISOString(), taskId, timestamp).first();
   if (!claimed) return { claimed: false };
   const stepsResult = await env.DB.prepare("SELECT id, sequence_no, agent_id, instruction, depends_on_json, status FROM task_steps WHERE task_id = ? ORDER BY sequence_no ASC").bind(taskId).all();
   const steps = stepsResult.results || [];
@@ -367,12 +368,10 @@ async function handleApi(request, env) {
     const description = typeof body.description === "string" ? body.description.slice(0, 5000) : "";
     const steps = Array.isArray(body.steps) ? body.steps : [];
     if (!title) return json({ error: "A task title is required" }, 400);
-    if (steps.length < 1 || steps.length > 5) return json({ error: "Orchestrated tasks require 1–5 steps" }, 400);
+    const planValidation = validateTaskPlan(steps);
+    if (!planValidation.valid) return json({ error: planValidation.error }, 400);
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
-      if (!step || typeof step.agentId !== "string" || typeof step.instruction !== "string" || !step.instruction.trim() || step.instruction.length > 4000) return json({ error: "Each step requires an agentId and 1–4000 character instruction" }, 400);
-      const deps = Array.isArray(step.dependsOn) ? step.dependsOn : [];
-      if (deps.some(dep => !Number.isInteger(dep) || dep < 1 || dep >= i + 1) || new Set(deps).size !== deps.length) return json({ error: "Dependencies must reference unique earlier step numbers" }, 400);
       const agent = await env.DB.prepare("SELECT id, status FROM agents WHERE id = ?").bind(step.agentId).first();
       if (!agent || agent.status !== "active") return json({ error: "Every step must be assigned to an active registered Agent" }, 400);
     }
@@ -431,6 +430,10 @@ export default {
     return env.ASSETS.fetch(request);
   },
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(recordEvent(env, "scheduler.heartbeat", controller.cron));
+    ctx.waitUntil((async () => {
+      await recordEvent(env, "scheduler.heartbeat", controller.cron);
+      const queued = await env.DB.prepare("SELECT id FROM tasks WHERE orchestrated = 1 AND (status = 'queued' OR (status = 'running' AND lease_until < ?)) ORDER BY created_at ASC LIMIT 1").bind(now()).first();
+      if (queued) await executeTask(env, queued.id);
+    })());
   }
 };
