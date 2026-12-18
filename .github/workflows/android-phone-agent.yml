@@ -6,7 +6,9 @@ on:
       - "android/ma-phone-agent/**"
       - ".github/workflows/android-phone-agent.yml"
   push:
-    branches: [main]
+    branches:
+      - main
+      - "feat/ma-phonebridge-cloud-adb-free"
     paths:
       - "android/ma-phone-agent/**"
       - ".github/workflows/android-phone-agent.yml"
