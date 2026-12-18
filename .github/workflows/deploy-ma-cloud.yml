@@ -6,34 +6,41 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ma-cloud-workspace-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Wrangler
-        run: npm install --global wrangler
+      - name: Install pinned Wrangler
+        run: npm install --global wrangler@4
+      - name: Validate deployment configuration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: wrangler deploy --dry-run --config cloud/worker/wrangler.toml
       - name: Apply D1 schema
-        working-directory: cloud/worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: wrangler d1 execute ma-cloud-db --remote --file=./schema.sql
-      - name: Deploy Worker
-        working-directory: cloud/worker
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: wrangler deploy
+        run: wrangler d1 execute ma-cloud-db --remote --file=cloud/worker/schema.sql --config cloud/worker/wrangler.toml
       - name: Set admin token
-        working-directory: cloud/worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MA_ADMIN_TOKEN: ${{ secrets.MA_ADMIN_TOKEN }}
         run: |
           test -n "$MA_ADMIN_TOKEN"
-          printf '%s' "$MA_ADMIN_TOKEN" | wrangler secret put MA_ADMIN_TOKEN
+          printf '%s' "$MA_ADMIN_TOKEN" | wrangler secret put MA_ADMIN_TOKEN --config cloud/worker/wrangler.toml
+      - name: Deploy Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: wrangler deploy --config cloud/worker/wrangler.toml
