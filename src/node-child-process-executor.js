@@ -5,9 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const CHILD_ENTRY = fileURLToPath(new URL("./node-policy-evaluator-child.js", import.meta.url));
 
 function normalizeModuleUrl(value) {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new TypeError("evaluatorModule must be an absolute path or file URL");
-  }
+  if (typeof value !== "string" || value.length === 0) throw new TypeError("evaluatorModule must be an absolute path or file URL");
   if (value.startsWith("file:")) return new URL(value).href;
   if (!isAbsolute(value)) throw new TypeError("evaluatorModule must be an absolute path or file URL");
   return pathToFileURL(resolve(value)).href;
@@ -35,17 +33,14 @@ export class NodeChildProcessExecutor {
     try { serialized = JSON.stringify(payload); }
     catch { return Promise.reject(new TypeError("Policy input must be JSON-serializable")); }
     if (serialized === undefined) return Promise.reject(new TypeError("Policy input must be JSON-serializable"));
-    if (Buffer.byteLength(serialized, "utf8") > this.maxInputBytes) {
-      return Promise.reject(new RangeError("Policy input exceeds maxInputBytes"));
-    }
+    if (Buffer.byteLength(serialized, "utf8") > this.maxInputBytes) return Promise.reject(new RangeError("Policy input exceeds maxInputBytes"));
     if (signal?.aborted) return Promise.reject(new Error("Policy evaluation aborted"));
 
     return new Promise((resolveResult, rejectResult) => {
-      // Do not inherit application secrets or the full parent environment.
       const platformEnv = process.platform === "win32"
         ? Object.fromEntries(["SYSTEMROOT", "WINDIR", "TEMP", "TMP"].filter(key => process.env[key]).map(key => [key, process.env[key]]))
         : {};
-      const child = fork(CHILD_ENTRY, [this.evaluatorUrl], {
+      const child = fork(CHILD_ENTRY, [this.evaluatorUrl, String(this.maxOutputBytes)], {
         env: { ...platformEnv, ...this.env },
         execArgv: [],
         stdio: ["ignore", "ignore", "ignore", "ipc"],
@@ -54,7 +49,6 @@ export class NodeChildProcessExecutor {
       });
       let settled = false;
       let timeoutId;
-
       const cleanup = () => {
         clearTimeout(timeoutId);
         signal?.removeEventListener("abort", abort);
@@ -70,12 +64,8 @@ export class NodeChildProcessExecutor {
         if (settled) return;
         settled = true;
         cleanup();
-        if (error) {
-          terminate();
-          rejectResult(error);
-        } else {
-          resolveResult(value);
-        }
+        if (error) { terminate(); rejectResult(error); }
+        else resolveResult(value);
       };
       const abort = () => finish(new Error("Policy evaluation aborted"));
       const onError = error => finish(new Error(`Policy evaluator process error: ${error.message}`));
@@ -91,14 +81,14 @@ export class NodeChildProcessExecutor {
           finish(new Error(typeof message.error === "string" ? message.error : "Policy evaluator failed"));
           return;
         }
-        let output;
-        try { output = JSON.stringify(message.value); }
-        catch { finish(new TypeError("Policy evaluator output must be JSON-serializable")); return; }
-        if (output === undefined || Buffer.byteLength(output, "utf8") > this.maxOutputBytes) {
+        if (typeof message.serialized !== "string" || Buffer.byteLength(message.serialized, "utf8") > this.maxOutputBytes) {
           finish(new RangeError("Policy evaluator output exceeds maxOutputBytes"));
           return;
         }
-        finish(null, message.value);
+        let value;
+        try { value = JSON.parse(message.serialized); }
+        catch { finish(new TypeError("Policy evaluator returned invalid JSON")); return; }
+        finish(null, value);
         terminate();
       };
 
