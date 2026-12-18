@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">MA PhoneBridge</string>
+    <string name="accessibility_description">Cho phép MA PhoneBridge thực hiện các thao tác đã được người dùng phê duyệt.</string>
+</resources>
