@@ -99,7 +99,7 @@ class MainActivity : Activity() {
                 connection.outputStream.use {
                     val body = JSONObject()
                         .put("name", name)
-                        .put("appVersion", BuildConfig.VERSION_NAME)
+                        .put("appVersion", "0.1.0")
                         .put("installationId", installationId())
                     it.write(body.toString().toByteArray(Charsets.UTF_8))
                 }
