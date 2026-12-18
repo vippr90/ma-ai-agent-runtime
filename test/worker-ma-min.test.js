@@ -149,7 +149,7 @@ test("Agent credential can call only its explicitly granted MA-MIN scope", async
   const providers = await worker.fetch(agentRequest("/api/ai/providers"), env);
   assert.equal(providers.status, 403);
   const adminOnly = await worker.fetch(agentRequest("/api/tasks"), env);
-  assert.equal(adminOnly.status, 404);
+  assert.equal(adminOnly.status, 403);
 });
 
 test("Credential Manager revokes an issued agent token", async () => {
