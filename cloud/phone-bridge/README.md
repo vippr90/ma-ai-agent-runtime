@@ -24,7 +24,7 @@ The first transport is HTTPS polling. WebSocket delivery can be added after the 
 
 ## Allowed command vocabulary
 
-`capture_screen`, `open_app`, `tap`, `swipe`, `type_text`, `back`, `home`.
+`open_app`, `tap`, `swipe`, `type_text`, `back`, `home`. Screen capture is deferred until a user-authorized MediaProjection flow is implemented.
 
 All command payloads are validated server-side. Every command requires explicit approval before delivery. The API does not accept arbitrary shell commands, URLs, scripts, or package installation instructions.
 
