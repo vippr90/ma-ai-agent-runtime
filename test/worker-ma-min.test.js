@@ -157,7 +157,7 @@ test("Agent Registry creates role-bound identities and Credential Manager issues
   const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
   const agent = await registerAgent(env, "research-agent", "researcher");
   assert.equal(agent.dailyLimit, 60);
-  assert.deepEqual(agent.scopes, ["ai:consult", "ai:providers:read"]);
+  assert.deepEqual(agent.scopes, ["ai:consult", "ai:providers:read", "tools:invoke"]);
   const response = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id, scopes: ["ai:consult"], expiresInDays: 7 }), env);
   const body = await response.json();
   assert.equal(response.status, 201);
@@ -181,6 +181,14 @@ test("Agent credential is restricted to granted scopes and cannot access admin r
   assert.equal(consult.status, 200);
   assert.equal((await worker.fetch(agentRequest("/api/ai/providers"), env)).status, 403);
   assert.equal((await worker.fetch(agentRequest("/api/tasks"), env)).status, 403);
+  const catalog = await worker.fetch(agentRequest("/api/agent/tools"), env);
+  assert.equal(catalog.status, 200);
+  assert.deepEqual((await catalog.json()).tools.map(tool => tool.name), ["system.time"]);
+  const clock = await worker.fetch(agentRequest("/api/agent/tools/run", "POST", { tool: "system.time", input: {} }), env);
+  assert.equal(clock.status, 200);
+  assert.equal(typeof (await clock.json()).result.utc, "string");
+  const deniedTool = await worker.fetch(agentRequest("/api/agent/tools/run", "POST", { tool: "memory.search", input: { query: "agent" } }), env);
+  assert.equal(deniedTool.status, 403);
 });
 
 test("Agent daily quota is enforced and denied scope attempts auto-suspend the agent", async () => {
