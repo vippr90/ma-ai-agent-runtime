@@ -85,7 +85,7 @@ async function handle(request, env) {
     const rows = await env.DB.prepare("SELECT id,name,platform,app_version,status,last_seen_at,created_at FROM phone_devices ORDER BY created_at DESC LIMIT 100").all();
     return json({ devices: rows.results || [] });
   }
-  const adminApproveMatch = path.match(/^\\/v1\\/admin\\/commands\\/([0-9a-f-]{36})\\/approve$/i);
+  const adminApproveMatch = path.match(/^\/v1\/admin\/commands\/([0-9a-f-]{36})\/approve$/i);
   if (request.method === "POST" && adminApproveMatch) {
     if (!admin(request, env)) return json({ error: "UNAUTHORIZED" }, 401);
     const timestamp = now();
