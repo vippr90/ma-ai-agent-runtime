@@ -212,6 +212,22 @@ test("Agent credential is restricted to granted scopes and cannot access admin r
   assert.equal(deniedSkill.status, 403);
 });
 
+
+test("orchestrated tasks reject invalid provider quorum before writing task records", async () => {
+  const db = fakeDb();
+  const env = { MA_ADMIN_TOKEN: "admin-token", AI: { async run(model) { return { response: model }; } }, DB: db };
+  const agent = await registerAgent(env, "task-config-agent", "worker");
+  const response = await worker.fetch(request("/api/tasks", "POST", {
+    title: "Invalid quorum",
+    steps: [{ agentId: agent.id, instruction: "Run a bounded task" }],
+    providers: ["cloudflare-ai"],
+    minResponses: 2
+  }), env);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "TASK_MIN_RESPONSES_INVALID");
+  assert.equal(db.writes.some(write => write.sql.includes("INSERT INTO tasks")), false);
+});
+
 test("Agent daily quota is enforced and denied scope attempts auto-suspend the agent", async () => {
   const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db, AI: { async run(model) { return { response: model }; } } };
   const agent = await registerAgent(env, "limited-agent", "worker", 1);
