@@ -67,3 +67,34 @@ test("MA-MIN runs real adapter flow, persists run metadata and isolates provider
     globalThis.fetch = originalFetch;
   }
 });
+
+test("MA-MIN uses native Cloudflare Workers AI without an external API key", async () => {
+  const calls = [];
+  const ai = {
+    async run(model, input) {
+      calls.push({ model, input });
+      return { response: "Cloudflare free-tier answer" };
+    }
+  };
+  const db = fakeDb();
+  const env = { MA_ADMIN_TOKEN: "admin-token", AI: ai, DB: db };
+  const response = await worker.fetch(request("/api/ai/consult", "POST", { prompt: "hello" }), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.status, "complete");
+  assert.equal(body.responses[0].provider, "cloudflare-ai");
+  assert.equal(body.responses[0].text, "Cloudflare free-tier answer");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, "@cf/zai-org/glm-4.7-flash");
+  assert.equal(calls[0].input.messages[1].content, "hello");
+  assert.equal(db.writes.some(write => write.sql.includes("INSERT INTO ai_runs")), true);
+});
+
+test("MA-MIN does not mark native Cloudflare AI ready when binding is absent", async () => {
+  const env = { MA_ADMIN_TOKEN: "admin-token", DB: fakeDb() };
+  const response = await worker.fetch(request("/api/ai/providers"), env);
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.providers[0].id, "cloudflare-ai");
+  assert.equal(body.providers[0].status, "missing_credentials");
+});
