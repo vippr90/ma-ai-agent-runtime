@@ -115,3 +115,21 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Never commit API keys, access tokens, personal data, or production secrets.
+
+## Policy providers
+
+The runtime accepts the built-in synchronous `PolicyEngine` through the legacy `policy` option, or a custom synchronous/asynchronous provider through `policyProvider`:
+
+```js
+import { AgentRuntime, ToolRegistry, LocalPolicyProvider, PolicyEngine } from "./src/index.js";
+
+const runtime = new AgentRuntime({
+  tools: new ToolRegistry(),
+  policyProvider: new LocalPolicyProvider({
+    engine: new PolicyEngine({ mode: "restricted", allow: ["read_status"] })
+  }),
+  policyTimeoutMs: 5000
+});
+```
+
+Providers return `{ decision: "allow" | "deny" | "confirm", reason, policyVersion? }`. Invalid decisions, provider errors, and timeouts fail closed before a tool runs. See [Policy Provider Contract](docs/POLICY-PROVIDERS.md) before implementing an external policy engine.
