@@ -230,12 +230,47 @@ async function hashPrompt(prompt) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt));
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
+function activityDashboard() {
+  const html = `<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MA Core · Live Activity</title>
+  <style>
+  :root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;padding:28px 16px;background:#080d18;color:#e7edf8;font:15px system-ui;max-width:900px;margin-inline:auto}
+  h1{font-size:25px;margin:0 0 6px}.sub{color:#91a0b8;margin:0 0 22px}.panel{background:#111a2b;border:1px solid #24334c;border-radius:14px;padding:18px;margin:12px 0}
+  .status{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:650}.dot{width:11px;height:11px;border-radius:50%;background:#e3a43b;box-shadow:0 0 14px currentColor}.ok{color:#38d996}.stale{color:#ff7373}.muted{color:#91a0b8;font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}.metric{background:#0b1322;border-radius:10px;padding:14px}.metric b{display:block;font-size:26px;margin-top:5px}.events{display:grid;gap:9px}.event{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #24334c;padding:8px 0}.event:last-child{border:0}.foot{margin-top:16px;color:#77869e;font-size:12px}
+  </style><body><h1>MA Core · Live Activity</h1><p class="sub">Bảng theo dõi trực tiếp từ dữ liệu Cloudflare D1 · tự cập nhật mỗi 15 giây</p>
+  <section class="panel"><div class="status"><span id="dot" class="dot"></span><span id="state">Đang kiểm tra heartbeat…</span></div><p id="heartbeat" class="muted">Chưa có dữ liệu</p></section>
+  <section class="panel"><h2>Hàng đợi nhiệm vụ</h2><div id="metrics" class="grid"><div class="metric">Đang tải…</div></div></section>
+  <section class="panel"><h2>Hoạt động gần đây</h2><div id="events" class="events">Đang tải…</div><p id="updated" class="foot"></p></section>
+  <script>
+  async function refresh(){try{const r=await fetch('/api/activity',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json();const alive=d.scheduler?.alive;document.getElementById('dot').className='dot '+(alive?'ok':'stale');document.getElementById('state').textContent=alive?'Cloud scheduler đang hoạt động':'Chưa nhận heartbeat gần đây';document.getElementById('heartbeat').textContent='Heartbeat gần nhất: '+(d.scheduler?.lastHeartbeat||'chưa có')+' · '+(d.scheduler?.ageSeconds==null?'':d.scheduler.ageSeconds+' giây trước');const names={queued:'Đang chờ',running:'Đang chạy',completed:'Hoàn tất',failed:'Thất bại',blocked:'Bị chặn',cancelled:'Đã hủy'};document.getElementById('metrics').innerHTML=Object.entries(d.tasks||{}).map(([k,v])=>'<div class="metric">'+(names[k]||k)+'<b>'+v+'</b></div>').join('')||'<div class="metric">Chưa có nhiệm vụ<b>0</b></div>';document.getElementById('events').innerHTML=(d.events||[]).map(e=>'<div class="event"><span>'+e.type+'</span><span class="muted">'+e.at+'</span></div>').join('')||'Chưa có sự kiện';document.getElementById('updated').textContent='Dữ liệu cập nhật: '+d.generatedAt;}catch(e){document.getElementById('state').textContent='Không đọc được dữ liệu hoạt động';document.getElementById('heartbeat').textContent=e.message;document.getElementById('dot').className='dot stale';}}refresh();setInterval(refresh,15000);
+  </script></body></html>`;
+  return new Response(html,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+}
+
 async function handleApi(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
   if (path === "/api/health" && request.method === "GET") {
     return json({ ok: true, service: "ma-cloud-workspace", timestamp: now() });
   }
+  if (path === "/api/activity" && request.method === "GET") {
+    const [heartbeat, taskRows, eventRows] = await Promise.all([
+      env.DB.prepare("SELECT created_at FROM events WHERE event_type = 'scheduler.heartbeat' ORDER BY created_at DESC LIMIT 1").first(),
+      env.DB.prepare("SELECT status, COUNT(*) AS count FROM tasks GROUP BY status").all(),
+      env.DB.prepare("SELECT event_type, created_at FROM events ORDER BY created_at DESC LIMIT 8").all()
+    ]);
+    const lastHeartbeat = heartbeat?.created_at || null;
+    const ageSeconds = lastHeartbeat ? Math.max(0, Math.floor((Date.now() - Date.parse(lastHeartbeat)) / 1000)) : null;
+    const tasks = Object.fromEntries((taskRows.results || []).map(row => [row.status, row.count]));
+    return json({
+      service: "ma-cloud-workspace",
+      scheduler: { alive: ageSeconds !== null && ageSeconds <= 120, lastHeartbeat, ageSeconds },
+      tasks,
+      events: (eventRows.results || []).map(row => ({ type: row.event_type, at: row.created_at })),
+      generatedAt: now()
+    });
+  }
+
   const isAdmin = authorized(request, env);
   const identity = isAdmin ? null : await authenticateAgent(request, env);
   if (!isAdmin && !identity) return json({ error: "Unauthorized" }, 401);
@@ -646,6 +681,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/phone-bridge" && request.method === "GET") return phoneBridgeConsole();
+    if (url.pathname === "/activity" && request.method === "GET") return activityDashboard();
     if (url.pathname.startsWith("/api/")) {
       try { return await handleApi(request, env); }
       catch (error) {
