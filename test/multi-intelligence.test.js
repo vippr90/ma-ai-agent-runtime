@@ -58,7 +58,7 @@ test("duplicate providers and unknown selected providers are rejected", async ()
   const provider = { id: "one", baseUrl: "https://one.invalid/v1", model: "x", fetchImpl: fakeFetch("ok") };
   const network = new MultiIntelligenceNetwork().register(provider);
   assert.throws(() => network.register(provider), /already registered/);
-  assert.rejects(() => network.consult({ prompt: "x", providers: ["missing"] }), /Unknown provider/);
+  await assert.rejects(() => network.consult({ prompt: "x", providers: ["missing"] }), /Unknown provider/);
 });
 
 test("Gemini adapter never places its API key in the request URL", async () => {
@@ -78,4 +78,37 @@ test("Gemini adapter never places its API key in the request URL", async () => {
   assert.equal(observed.url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-test-model:generateContent");
   assert.equal(observed.url.includes("sensitive-key"), false);
   assert.equal(observed.headers["x-goog-api-key"], "sensitive-key");
+});
+
+test("selected provider IDs cannot be duplicated to manufacture quorum", async () => {
+  let calls = 0;
+  const network = new MultiIntelligenceNetwork().register({
+    id: "only-one", baseUrl: "https://one.invalid/v1", model: "x",
+    fetchImpl: async () => {
+      calls += 1;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: "one answer" } }] }) };
+    }
+  });
+  await assert.rejects(
+    () => network.consult({ prompt: "question", providers: ["only-one", "only-one"], minResponses: 2 }),
+    /duplicate IDs/
+  );
+  assert.equal(calls, 0);
+});
+
+test("successful provider responses remain inspectable when quorum is not met", async () => {
+  const network = new MultiIntelligenceNetwork()
+    .register({ id: "success", baseUrl: "https://success.invalid/v1", model: "x", fetchImpl: fakeFetch("partial answer") })
+    .register({ id: "failure", baseUrl: "https://failure.invalid/v1", model: "x", fetchImpl: async () => { throw new Error("offline"); } });
+  await assert.rejects(
+    () => network.consult({ prompt: "question", minResponses: 2 }),
+    error => {
+      assert.equal(error.code, "INSUFFICIENT_PROVIDER_RESPONSES");
+      assert.equal(error.requested, 2);
+      assert.equal(error.succeeded, 1);
+      assert.equal(error.responses[0].text, "partial answer");
+      assert.equal(error.failures[0].provider, "failure");
+      return true;
+    }
+  );
 });
