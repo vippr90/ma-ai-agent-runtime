@@ -657,9 +657,10 @@ export default {
   },
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
-      await recordEvent(env, "scheduler.heartbeat", controller.cron);
       const queued = await env.DB.prepare("SELECT id FROM tasks WHERE orchestrated = 1 AND (status = 'queued' OR (status = 'running' AND lease_until < ?)) ORDER BY created_at ASC LIMIT 1").bind(now()).first();
-      if (queued) await executeTask(env, queued.id);
+      if (!queued) return;
+      await recordEvent(env, "scheduler.task.claim_attempt", controller.cron + ":" + queued.id);
+      await executeTask(env, queued.id);
     })());
   }
 };
