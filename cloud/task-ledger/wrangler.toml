@@ -1,0 +1,12 @@
+name = "ma-task-ledger"
+main = "src/index.js"
+compatibility_date = "2026-12-14"
+workers_dev = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ma-cloud-db"
+database_id = "1c61c3f8-8f32-48e3-8d66-9285009f31e1"
+
+[triggers]
+crons = ["*/5 * * * *"]
