@@ -1,5 +1,7 @@
 PRAGMA foreign_keys = ON;
 
+-- Canonical bootstrap schema. Keep this file in sync with every production
+-- migration so a fresh D1 database can run all deployed Workers.
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -8,6 +10,17 @@ CREATE TABLE IF NOT EXISTS tasks (
     CHECK (status IN ('queued', 'running', 'blocked', 'completed', 'failed', 'cancelled')),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  idempotency_key TEXT,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  result_json TEXT,
+  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+  max_attempts INTEGER NOT NULL DEFAULT 5 CHECK (max_attempts >= 1),
+  lease_owner TEXT,
+  lease_expires_at TEXT,
+  next_attempt_at TEXT,
+  last_error TEXT,
+  started_at TEXT,
+  completed_at TEXT,
   orchestrated INTEGER NOT NULL DEFAULT 0,
   config_json TEXT NOT NULL DEFAULT '{}',
   result_summary TEXT,
@@ -16,6 +29,24 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_recovery ON tasks(status, lease_expires_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(status, next_attempt_at, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_idempotency_key
+  ON tasks(idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS task_attempts (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  attempt_no INTEGER NOT NULL,
+  lease_owner TEXT NOT NULL,
+  status TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  error TEXT,
+  result_json TEXT,
+  UNIQUE(task_id, attempt_no)
+);
+CREATE INDEX IF NOT EXISTS idx_task_attempts_task ON task_attempts(task_id, attempt_no);
 
 CREATE TABLE IF NOT EXISTS memory (
   id TEXT PRIMARY KEY,
@@ -106,3 +137,45 @@ CREATE TABLE IF NOT EXISTS task_steps (
 );
 CREATE INDEX IF NOT EXISTS idx_task_steps_task_sequence ON task_steps(task_id, sequence_no);
 CREATE INDEX IF NOT EXISTS idx_task_steps_status ON task_steps(status);
+
+CREATE TABLE IF NOT EXISTS github_candidates (
+  full_name TEXT PRIMARY KEY,
+  description TEXT NOT NULL DEFAULT '',
+  html_url TEXT,
+  stars INTEGER NOT NULL DEFAULT 0,
+  forks INTEGER NOT NULL DEFAULT 0,
+  language TEXT,
+  license_spdx TEXT,
+  license_name TEXT,
+  pushed_at TEXT,
+  updated_at TEXT,
+  archived INTEGER NOT NULL DEFAULT 0,
+  topics_json TEXT NOT NULL DEFAULT '[]',
+  search_query TEXT NOT NULL DEFAULT '',
+  fetched_at TEXT NOT NULL,
+  review_status TEXT NOT NULL DEFAULT 'unreviewed',
+  review_notes TEXT NOT NULL DEFAULT '',
+  integration_status TEXT NOT NULL DEFAULT 'not_integrated'
+);
+CREATE INDEX IF NOT EXISTS idx_github_candidates_fetched ON github_candidates(fetched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_github_candidates_stars ON github_candidates(stars DESC);
+
+CREATE TABLE IF NOT EXISTS skill_registry (
+  id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  roles_json TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  license TEXT NOT NULL,
+  manifest_json TEXT NOT NULL,
+  manifest_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  submitted_by TEXT NOT NULL,
+  reviewed_by TEXT,
+  review_reason TEXT,
+  created_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  PRIMARY KEY (id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_skill_registry_status ON skill_registry(status, created_at DESC);
