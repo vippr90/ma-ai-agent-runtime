@@ -16,6 +16,12 @@ export class MultiIntelligenceNetwork {
 
   async consult({ prompt, providers, system, temperature, maxTokens, minResponses = 1 } = {}) {
     if (typeof prompt !== "string" || !prompt.trim()) throw new TypeError("prompt is required");
+    if (providers !== undefined && !Array.isArray(providers)) {
+      throw new TypeError("providers must be an array of unique provider IDs");
+    }
+    if (providers && new Set(providers).size !== providers.length) {
+      throw new TypeError("providers must not contain duplicate IDs");
+    }
     const selected = providers?.length
       ? providers.map(id => {
           const provider = this.#providers.get(id);
@@ -38,6 +44,9 @@ export class MultiIntelligenceNetwork {
     if (responses.length < minResponses) {
       const error = new Error(`Only ${responses.length} of ${selected.length} providers responded; ${minResponses} required`);
       error.code = "INSUFFICIENT_PROVIDER_RESPONSES";
+      error.requested = selected.length;
+      error.succeeded = responses.length;
+      error.responses = responses;
       error.failures = failures;
       throw error;
     }
