@@ -51,7 +51,7 @@ The agent requires DeskDive v0.4.1 and Node.js 20+. The bootstrap installer mana
 - The image is limited to 280 KiB; the agent requests an 800×600 observation by default and retries at 640×480 if needed.
 - D1 retains only the newest image per device. The admin endpoint `GET /api/desktop-bridge/observations/latest?deviceId=...` returns the image as base64 JSON; `GET /api/desktop-bridge/observations/{id}/image` returns raw JPEG bytes.
 - Retrieval is administrator-authenticated, private/no-store, and observations expire after 15 minutes. R2 is not enabled on this Cloudflare account, so no R2 bucket or paid service is being provisioned.
-- This completes the PC-to-Cloud image transport only. It does not automatically inject an image into a ChatGPT conversation. A supported ChatGPT-side connector or image-returning tool is still required and has not been verified.
+- The existing connected Cloudflare connector can retrieve the latest JPEG from D1 and return its bytes as image content to the assistant. No separate ChatGPT connector or R2 bucket is required for this path. End-to-end PC-to-model image delivery remains unverified until a live agent uploads a real screenshot.
 
 ## Operational boundaries
 
@@ -63,6 +63,17 @@ The agent requires DeskDive v0.4.1 and Node.js 20+. The bootstrap installer mana
 - Before production use, run syntax checks, deploy the D1 schema and Worker, pair the PC, verify observe/status/stop, then test allowed input actions while physically monitoring the DeskDive confirmation UI.
 - Never send sensitive screenshots or credentials unless the user explicitly requests the relevant action.
 
+
+## ChatGPT operator path
+
+The assistant's connected Cloudflare tool can operate the existing D1 queue directly:
+
+1. Insert a command row for the active device using only `desktop_observe`, `desktop_act`, `session_status`, `session_resume`, or `session_stop`; set a two-minute expiry.
+2. Poll the command row until it becomes `completed`, `failed`, or `expired`, then read `result_json`.
+3. For an observation, read the latest `image_base64` from `desktop_bridge_observations` and return it to the assistant as `image/jpeg` content.
+
+This is a privileged operator path. Never insert arbitrary tool names, shell commands, or commands that bypass DeskDive's local confirmation and physical takeover gates.
+
 ## Current limitation
 
-The Worker API, D1 schema, and pairing secret are deployed. A device record exists, but its `last_seen_at` remains null, so the local agent has not been observed polling. The connected Desktop Commander remote-control allowance is exhausted; do not retry it or claim the agent is running. The Visual Bridge changes are not deployed until their PR is merged and the deployment workflow succeeds. Do not tell the user that cloud PC control is live until heartbeat, command execution, and screenshot retrieval are verified. The ChatGPT-side command interface still needs to be connected to the MA Core command router before this chat can invoke desktop actions directly.
+The Worker API, D1 schema, and pairing secret are deployed. A device record exists, but its `last_seen_at` remains null, so the local agent has not been observed polling. The connected Desktop Commander remote-control allowance is exhausted; do not retry it or claim the agent is running. The Visual Bridge changes are not deployed until their PR is merged and the deployment workflow succeeds. Do not tell the user that cloud PC control is live until heartbeat, command execution, and screenshot retrieval are verified. The assistant can use the existing Cloudflare connector as its command interface: insert only allowlisted tool commands into `desktop_bridge_commands`, poll `status`/`result_json`, and retrieve the corresponding `desktop_bridge_observations` image. This avoids Desktop Commander and does not require a separate ChatGPT app. This path is still pending an end-to-end test with a live PC agent.
