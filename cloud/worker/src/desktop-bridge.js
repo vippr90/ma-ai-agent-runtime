@@ -64,7 +64,6 @@ export async function handleDesktopBridge(request, env) {
     if (!claimed) return json({ error: "PAIRING_TOKEN_EXPIRED_OR_USED" }, 410);
     const id = uuid();
     const token = "ma_desktop_" + id + "." + randomHex(32);
-    const timestamp = isoNow();
     await env.DB.prepare("INSERT INTO desktop_bridge_devices (id, name, token_hash, status, created_at, last_seen_at) VALUES (?, ?, ?, 'active', ?, NULL)")
       .bind(id, name, await sha256(token), timestamp).run();
     await env.DB.prepare("INSERT INTO events (id, event_type, detail, created_at) VALUES (?, 'desktop_bridge.device.paired', ?, ?)")
