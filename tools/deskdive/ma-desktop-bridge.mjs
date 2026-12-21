@@ -17,6 +17,7 @@ if (!/^https:\/\//i.test(baseUrl) || !token.startsWith("ma_desktop_")) {
 
 let child, nextId = 1, pending = new Map(), stopped = false, mcpReady = false;
 let semanticChild, semanticNextId = 1, semanticPending = new Map(), semanticReady = false;
+let semanticToolNames = [];
 let daemonReady = false;
 let daemonInitPromise = null;
 function startMcp() {
@@ -77,11 +78,20 @@ async function initializeSemanticMcp() {
   });
   if (response.error) throw new Error(response.error.message || "FlaUI MCP initialize failed");
   if (semanticChild) semanticChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+  const listed = await semanticRpc("tools/list", {});
+  if (listed.error) throw new Error("FLAUI_TOOLS_LIST_FAILED: " + (listed.error.message || "unknown"));
+  semanticToolNames = Array.isArray(listed.result?.tools) ? listed.result.tools.map(item => item?.name).filter(name => typeof name === "string") : [];
+  console.log("FlaUI MCP advertised tools: " + semanticToolNames.join(", "));
+  if (!semanticToolNames.length) throw new Error("FLAUI_NO_TOOLS_ADVERTISED");
   semanticReady = true;
 }
 async function callSemanticTool(tool, args) {
   if (!semanticReady) await initializeSemanticMcp();
-  const response = await semanticRpc("tools/call", { name: tool, arguments: args });
+  const actualName = semanticToolNames.includes(tool) ? tool :
+    semanticToolNames.find(name => name.toLowerCase() === tool.toLowerCase()) ||
+    semanticToolNames.find(name => name.toLowerCase().endsWith("." + tool.toLowerCase()));
+  if (!actualName) throw new Error("FLAUI_TOOL_NOT_ADVERTISED: " + tool + "; available=" + semanticToolNames.join(", "));
+  const response = await semanticRpc("tools/call", { name: actualName, arguments: args });
   if (response.error) throw new Error(response.error.message || "FlaUI tool failed");
   return response.result;
 }
