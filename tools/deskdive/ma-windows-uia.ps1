@@ -55,11 +55,11 @@ function Get-ReferencedElement([string]$Ref) {
   return $script:ElementRefs[$Ref]
 }
 function Invoke-WindowCommand($Request) {
-  $args=$Request.arguments
+  $commandArgs=$Request.arguments
   switch ($Request.tool) {
     "windows_list_windows" { return @{windows=(Get-WindowList)} }
     "windows_snapshot" {
-      $handle=[string]$args.handle
+      $handle=[string]$commandArgs.handle
       if ([string]::IsNullOrWhiteSpace($handle)) { $wins=Get-WindowList; if ($wins.Count -eq 0) { throw "NO_WINDOWS_FOUND" }; $handle=[string]$wins[0].handle }
       return (Get-WindowSnapshot $handle)
     }
