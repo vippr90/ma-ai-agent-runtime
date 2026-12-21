@@ -13,7 +13,7 @@ export async function ensureResidentDaemon({ runCli, sleepFn, log = () => {}, at
     status = await runCli(statusArgs, 10_000);
     if (status.code !== 0) {
       const detail = (started.stderr || started.stdout || "exit " + started.code)
-        .replace(/[\\x00-\\x1f\\x7f]/g, " ").slice(0, 400);
+        .replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 400);
       throw new Error("DESKDIVE_DAEMON_START_FAILED: " + detail);
     }
     log("DeskDive resident daemon became available during concurrent startup.");
