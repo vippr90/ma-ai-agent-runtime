@@ -30,7 +30,7 @@ The script:
 4. Adds that directory to the current user's PATH.
 5. Runs `deskdive --version` and `deskdive doctor --json`.
 
-It does **not** start the daemon, add model credentials, or edit Codex/Claude/Cursor/other MCP configuration. Those are separate, deliberate steps.
+It does not add model credentials or edit Codex/Claude/Cursor/other MCP configuration. The separate Cloud Bridge task starts the official DeskDive resident daemon on demand before MCP attaches, and reuses an existing daemon when one is already running.
 
 ## Cloud-to-PC control: actual boundary
 
@@ -45,7 +45,7 @@ DeskDive's current upstream MCP interface is stdio/local. It does not provide a 
 
 - Keep the binary distribution pinned to the official GitHub release; do not commit executable binaries or credentials to MA source.
 - Do not deploy DeskDive inside the MA Worker.
-- Do not automatically start a persistent daemon or modify an MCP host config.
+- Start the resident daemon only through the paired per-user Cloud Bridge lifecycle; do not modify an MCP host config.
 - A future MA bridge must be outbound-only, opt-in, device-bound, revocable, allowlisted, auditable, and fail-closed. It must never approve local confirmation gates remotely.
 - The local DeskDive runtime is operational. Until the paired agent reports a heartbeat and an end-to-end command plus screenshot round trip is verified, DeskDive is **not yet confirmed usable by MA Cloud to control the PC**.
 
