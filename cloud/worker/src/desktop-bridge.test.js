@@ -27,7 +27,7 @@ function fakeEnv() {
             },
             async all() { return { results: [] }; },
             async run() {
-              if (sql.includes("INSERT INTO desktop_bridge_observations")) observationRow = { id: params[0], mime_type: "image/jpeg", image_base64: params[4], metadata_json: params[5], byte_length: params[6], created_at: params[7] };
+              if (sql.includes("INSERT INTO desktop_bridge_observations")) observationRow = { id: params[0], mime_type: "image/jpeg", image_base64: params[3], metadata_json: params[4], byte_length: params[5], created_at: params[6] };
               return { meta: { changes: 1 } };
             }
           };
