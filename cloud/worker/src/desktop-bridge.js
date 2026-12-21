@@ -115,7 +115,8 @@ export async function handleDesktopBridge(request, env) {
     let body;
     try { body = await bodyJson(request); } catch { return json({ error: "INVALID_JSON_OR_TOO_LARGE" }, 400); }
     if (typeof body.id !== "string" || !["completed", "failed"].includes(body.status)) return json({ error: "INVALID_RESULT" }, 400);
-    const resultJson = JSON.stringify(body.result ?? null).slice(0, 450000);
+    const rawResult = JSON.stringify(body.result ?? null);
+    const resultJson = rawResult.length <= 450000 ? rawResult : JSON.stringify({ truncated: true, preview: rawResult.slice(0, 400000) });
     const timestamp = isoNow();
     const saved = await env.DB.prepare("UPDATE desktop_bridge_commands SET status = ?, result_json = ?, completed_at = ? WHERE id = ? AND device_id = ? AND status = 'running'")
       .bind(body.status, resultJson, timestamp, body.id, device.id).run();
