@@ -120,7 +120,7 @@ export async function handleDesktopBridge(request, env) {
     });
   }
 
-  const imageRoute = path.match(/^\\/api\\/desktop-bridge\\/observations\\/([0-9a-f-]{36})\\/image$/i);
+  const imageRoute = path.match(/^\/api\/desktop-bridge\/observations\/([0-9a-f-]{36})\/image$/i);
   if (imageRoute && request.method === "GET") {
     const observation = await env.DB.prepare("SELECT id, mime_type, image_base64, created_at FROM desktop_bridge_observations WHERE id = ?")
       .bind(imageRoute[1]).first();
