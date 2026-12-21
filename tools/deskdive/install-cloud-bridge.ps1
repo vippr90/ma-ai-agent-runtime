@@ -11,6 +11,8 @@ $NodeDir = Join-Path $Root "node"
 $StateDir = Join-Path $Root "state"
 $LogDir = Join-Path $Root "logs"
 $AgentPath = Join-Path $Root "ma-desktop-bridge.mjs"
+$FlaUiDir = Join-Path $Root "FlaUI-MCP"
+$FlaUiExe = Join-Path $FlaUiDir "FlaUI.Mcp.exe"
 $TokenPath = Join-Path $StateDir "device-token.dpapi"
 $RunnerPath = Join-Path $Root "run-agent.ps1"
 $TaskName = "MA-DeskDive-Cloud-Bridge"
@@ -77,11 +79,20 @@ if (-not (Test-Path -LiteralPath $NodeExe)) {
 $nodeVersion = (& $NodeExe --version).Trim()
 if ($nodeVersion -notmatch '^v(20|22|24)\.') { throw "Unsupported Node.js runtime: $nodeVersion" }
 
-Write-Host "[3/6] Downloading the MA outbound agent..."
+Write-Host "[3/7] Installing FlaUI semantic UI Automation..."
+$FlaUiInstaller = Join-Path $PSScriptRoot "install-flaui-mcp.ps1"
+if (-not (Test-Path -LiteralPath $FlaUiInstaller)) {
+    $FlaUiInstaller = Join-Path $Downloads "install-flaui-mcp.ps1"
+    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/install-flaui-mcp.ps1" -OutFile $FlaUiInstaller
+}
+& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $FlaUiInstaller
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $FlaUiExe)) { throw "FlaUI-MCP installation failed." }
+
+Write-Host "[4/7] Downloading the MA outbound agent..."
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/ma-desktop-bridge.mjs" -OutFile $AgentPath
 $AgentSha256 = (Get-FileHash -LiteralPath $AgentPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
-Write-Host "[4/6] Securing or creating the paired device token..."
+Write-Host "[5/7] Securing or creating the paired device token..."
 $deviceToken = $null
 if (Test-Path -LiteralPath $TokenPath) {
     $encryptedToken = (Get-Content -LiteralPath $TokenPath -Raw).Trim()
@@ -121,7 +132,7 @@ if (Test-Path -LiteralPath $TokenPath) {
     Set-Content -LiteralPath $TokenPath -Value $encryptedToken -Encoding ASCII
 }
 
-Write-Host "[5/6] Registering the per-user auto-start task..."
+Write-Host "[6/7] Registering the per-user auto-start task..."
 $runnerTemplate = @'
 $ErrorActionPreference = "Stop"
 $Root = __ROOT__
@@ -129,6 +140,7 @@ $TokenPath = __TOKEN_PATH__
 $NodeExe = __NODE_EXE__
 $AgentPath = __AGENT_PATH__
 $DeskDiveExe = __DESKDIVE_EXE__
+$FlaUiExe = __FLAUI_EXE__
 $LogPath = __LOG_PATH__
 $secureToken = ConvertTo-SecureString -String ((Get-Content -LiteralPath $TokenPath -Raw).Trim())
 $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
@@ -137,11 +149,12 @@ finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
 $env:MA_DESKTOP_BRIDGE_URL = "https://ma-cloud-workspace.vippr90.workers.dev"
 $env:MA_DESKTOP_BRIDGE_TOKEN = $deviceToken
 $env:DESKDIVE_BIN = $DeskDiveExe
+$env:FLAUI_MCP_BIN = $FlaUiExe
 $env:MA_DESKTOP_BRIDGE_AGENT_SHA256 = "__AGENT_SHA256__"
 try { & $NodeExe $AgentPath *>> $LogPath }
 finally { Remove-Item Env:MA_DESKTOP_BRIDGE_TOKEN -ErrorAction SilentlyContinue }
 '@
-$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log"))).Replace("__AGENT_SHA256__", $AgentSha256)
+$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__FLAUI_EXE__", (ConvertTo-PSLiteral $FlaUiExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log"))).Replace("__AGENT_SHA256__", $AgentSha256)
 Set-Content -LiteralPath $RunnerPath -Value $runner -Encoding UTF8
 
 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -152,7 +165,7 @@ $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interact
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 
-Write-Host "[6/6] Starting the bridge and checking the cloud connection..."
+Write-Host "[7/7] Starting the bridge and checking the cloud connection..."
 Start-ScheduledTask -TaskName $TaskName
 Start-Sleep -Seconds 3
 $taskState = (Get-ScheduledTask -TaskName $TaskName).State
