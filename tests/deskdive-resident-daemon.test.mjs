@@ -17,7 +17,7 @@ test("starts the resident daemon and waits for its IPC status", async () => {
     runCli: async args => {
       calls.push(args);
       if (args.includes("start")) return { code: 0, stdout: '{"pid":123}', stderr: "" };
-      return { code: calls.filter(x => x.includes("status")).length < 2 ? 1 : 0, stdout: "{}", stderr: "" };
+      return { code: calls.filter(x => x.includes("status")).length < 3 ? 1 : 0, stdout: "{}", stderr: "" };
     },
     sleepFn: async () => {}
   });
