@@ -179,3 +179,27 @@ CREATE TABLE IF NOT EXISTS skill_registry (
   PRIMARY KEY (id, version)
 );
 CREATE INDEX IF NOT EXISTS idx_skill_registry_status ON skill_registry(status, created_at DESC);
+
+
+CREATE TABLE IF NOT EXISTS desktop_bridge_devices (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
+  created_at TEXT NOT NULL,
+  last_seen_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_desktop_bridge_devices_status ON desktop_bridge_devices(status);
+CREATE TABLE IF NOT EXISTS desktop_bridge_commands (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL REFERENCES desktop_bridge_devices(id),
+  tool_name TEXT NOT NULL,
+  arguments_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','expired')),
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  completed_at TEXT,
+  expires_at TEXT NOT NULL,
+  result_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_desktop_bridge_commands_poll ON desktop_bridge_commands(device_id,status,created_at);

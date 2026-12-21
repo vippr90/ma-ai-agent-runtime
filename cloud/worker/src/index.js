@@ -4,6 +4,7 @@ import { validateTaskConfig, validateTaskPlan } from "../../../src/task-orchestr
 import { listToolsForRole, validateToolCall } from "../../../src/tool-gateway.js";
 import { getBuiltinSkillManifest, listSkillsForRole, validateSkillRun } from "../../../src/skill-runtime.js";
 import { hashSkillManifest, validateSkillManifest, validateSkillTransition } from "../../../src/skill-governance.js";
+import { handleDesktopBridge } from "./desktop-bridge.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -231,6 +232,8 @@ async function hashPrompt(prompt) {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 async function handleApi(request, env) {
+  const desktopBridgeResponse = await handleDesktopBridge(request, env);
+  if (desktopBridgeResponse) return desktopBridgeResponse;
   const url = new URL(request.url);
   const path = url.pathname;
   if (path === "/api/health" && request.method === "GET") {

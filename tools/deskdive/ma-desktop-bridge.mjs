@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// MA DeskDive outbound bridge. Node.js 20+, zero third-party dependencies.
+import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import readline from "node:readline";
+
+const baseUrl = (process.env.MA_DESKTOP_BRIDGE_URL || "").replace(/\/$/, "");
+const token = process.env.MA_DESKTOP_BRIDGE_TOKEN || "";
+const binary = process.env.DESKDIVE_BIN || "deskdive";
+const pollMs = Math.max(750, Number(process.env.MA_DESKTOP_BRIDGE_POLL_MS || 3000));
+if (!/^https:\/\//i.test(baseUrl) || !token.startsWith("ma_desktop_")) {
+  console.error("Set MA_DESKTOP_BRIDGE_URL (https://...) and MA_DESKTOP_BRIDGE_TOKEN.");
+  process.exit(2);
+}
+
+let child, nextId = 1, pending = new Map(), stopped = false, mcpReady = false;
+function startMcp() {
+  child = spawn(binary, ["mcp", "--headless"], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const lines = readline.createInterface({ input: child.stdout });
+  lines.on("line", line => {
+    let message;
+    try { message = JSON.parse(line); } catch { return; }
+    if (message.id !== undefined && pending.has(message.id)) {
+      const resolve = pending.get(message.id);
+      pending.delete(message.id);
+      resolve(message);
+    }
+  });
+  child.on("exit", () => {
+    mcpReady = false;
+    for (const resolve of pending.values()) resolve({ error: { message: "DeskDive MCP process exited" } });
+    pending.clear();
+    child = null;
+  });
+  return child;
+}
+function rpc(method, params) {
+  if (!child) startMcp();
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { pending.delete(id); reject(new Error("MCP_TIMEOUT")); }, 45_000);
+    pending.set(id, message => { clearTimeout(timeout); resolve(message); });
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) }) + "\n", error => {
+      if (error) { clearTimeout(timeout); pending.delete(id); reject(error); }
+    });
+  });
+}
+async function initialize() {
+  const result = await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ma-desktop-bridge", version: "0.1.0" } });
+  if (result.error) throw new Error(result.error.message || "MCP initialize failed");
+  if (child) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+  mcpReady = true;
+}
+async function callTool(tool, args) {
+  if (!mcpReady) await initialize();
+  const response = await rpc("tools/call", { name: tool, arguments: args });
+  if (response.error) throw new Error(response.error.message || "MCP tool failed");
+  return response.result;
+}
+async function api(path, init = {}) {
+  const response = await fetch(baseUrl + path, { ...init, headers: { authorization: "Bearer " + token, "content-type": "application/json", ...(init.headers || {}) } });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Bridge API HTTP " + response.status);
+  return data;
+}
+async function run() {
+  console.log("MA DeskDive Bridge connected in outbound-poll mode.");
+  while (!stopped) {
+    try {
+      const data = await api("/api/desktop-bridge/agent/next");
+      if (!data.command) { await sleep(pollMs); continue; }
+      const command = data.command;
+      try {
+        const result = await callTool(command.tool, command.arguments);
+        await api("/api/desktop-bridge/agent/result", { method: "POST", body: JSON.stringify({ id: command.id, status: "completed", result }) });
+        console.log("Completed", command.tool, command.id);
+      } catch (error) {
+        await api("/api/desktop-bridge/agent/result", { method: "POST", body: JSON.stringify({ id: command.id, status: "failed", result: { error: String(error.message || error).slice(0, 500) } }) });
+      }
+    } catch (error) {
+      console.error("Bridge connection issue:", error.message);
+      await sleep(Math.min(15_000, pollMs * 4));
+    }
+  }
+}
+process.on("SIGINT", () => { stopped = true; child?.kill(); });
+process.on("SIGTERM", () => { stopped = true; child?.kill(); });
+run().catch(error => { console.error(error); process.exit(1); });
