@@ -106,6 +106,7 @@ test("one-time pairing validates and atomically consumes an unexpired pairing wi
           return {
             async first() {
               if (sql.includes("UPDATE desktop_bridge_pairing_state") && sql.includes("RETURNING id")) return { id: 1 };
+              if (sql.includes("UPDATE desktop_bridge_pairing_codes") && sql.includes("RETURNING id")) return { id: "pair-code-1" };
               return null;
             },
             async run() { return { meta: { changes: 1 } }; },
@@ -157,4 +158,32 @@ test("visual observation upload rejects unsupported image types and oversized da
   assert.equal(wrongType.status, 400);
   const tooLarge = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/agent/observation", { method: "POST", headers, body: JSON.stringify({ commandId, mimeType: "image/jpeg", data: "A".repeat(382964) }) }), env);
   assert.equal(tooLarge.status, 413);
+});
+
+test("one-time bootstrap pairing code is hashed, consumed once and never echoed", async () => {
+  const statements = [];
+  const DB = {
+    prepare(sql) {
+      return { bind(...params) {
+        statements.push({ sql, params });
+        return { async first() {
+          if (sql.includes("UPDATE desktop_bridge_pairing_codes")) return { id: "pair-code-1" };
+          return null;
+        }, async run() { return { meta: { changes: 1 } }; }, async all() { return { results: [] }; } };
+      }};
+    }
+  };
+  const code = "ma_pair_" + "a".repeat(32);
+  const env = { DB };
+  const response = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/pair", {
+    method: "POST", headers: { authorization: "Bearer " + code, "content-type": "application/json" },
+    body: JSON.stringify({ name: "bootstrap-pc" })
+  }), env);
+  assert.equal(response.status, 201);
+  const data = await response.json();
+  assert.match(data.token, /^ma_desktop_[0-9a-f-]{36}\\.[0-9a-f]{64}$/);
+  assert.equal(JSON.stringify(data).includes(code), false);
+  const claim = statements.find(x => x.sql.includes("UPDATE desktop_bridge_pairing_codes"));
+  assert.ok(claim);
+  assert.notEqual(claim.params[1], code);
 });
