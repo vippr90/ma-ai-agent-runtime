@@ -41,9 +41,14 @@ Write-Host "Checksum OK: $actual"
 Write-Host "[3/5] Extracting into $installDir ..."
 Expand-Archive -LiteralPath $archivePath -DestinationPath $installDir -Force
 
+$foundExe = Get-ChildItem -LiteralPath $installDir -Filter "deskdive.exe" -File -Recurse |
+    Select-Object -First 1
+if (-not $foundExe) {
+    throw "Archive extraction completed but deskdive.exe was not found. No PATH change was made."
+}
 $exe = Join-Path $installDir "deskdive.exe"
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    throw "Archive extraction completed but deskdive.exe was not found in the expected location. No PATH change was made."
+if ($foundExe.FullName -ne $exe) {
+    Copy-Item -LiteralPath $foundExe.FullName -Destination $exe -Force
 }
 
 Write-Host "[4/5] Adding the install directory to the current user's PATH (if absent)..."
