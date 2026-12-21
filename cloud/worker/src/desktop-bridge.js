@@ -48,6 +48,31 @@ export async function handleDesktopBridge(request, env) {
   const path = url.pathname;
   if (!path.startsWith("/api/desktop-bridge/")) return null;
 
+  // One-time pairing endpoint used by the existing PC bootstrap script.
+  if (path === "/api/desktop-bridge/pair" && request.method === "POST") {
+    if (!env.MA_DESKTOP_PAIR_TOKEN) return json({ error: "PAIRING_NOT_CONFIGURED" }, 503);
+    if (!same(request.headers.get("authorization") || "", "Bearer " + env.MA_DESKTOP_PAIR_TOKEN)) {
+      return json({ error: "PAIRING_UNAUTHORIZED" }, 401);
+    }
+    let body;
+    try { body = await bodyJson(request); } catch { return json({ error: "INVALID_JSON_OR_TOO_LARGE" }, 400); }
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
+    if (!name) return json({ error: "DEVICE_NAME_REQUIRED" }, 400);
+    const timestamp = isoNow();
+    // Claim the pairing window atomically; check expiry in the UPDATE itself.
+    const claimed = await env.DB.prepare(
+      "UPDATE desktop_bridge_pairing_state SET consumed = 1, consumed_at = ? WHERE id = 1 AND consumed = 0 AND expires_at > ? RETURNING id"
+    ).bind(timestamp, timestamp).first();
+    if (!claimed) return json({ error: "PAIRING_TOKEN_EXPIRED_OR_USED" }, 410);
+    const id = uuid();
+    const token = "ma_desktop_" + id + "." + randomHex(32);
+    await env.DB.prepare("INSERT INTO desktop_bridge_devices (id, name, token_hash, status, created_at, last_seen_at) VALUES (?, ?, ?, 'active', ?, NULL)")
+      .bind(id, name, await sha256(token), timestamp).run();
+    await env.DB.prepare("INSERT INTO events (id, event_type, detail, created_at) VALUES (?, 'desktop_bridge.device.paired', ?, ?)")
+      .bind(uuid(), id + ":" + name, timestamp).run();
+    return json({ device: { id, name, status: "active", created_at: timestamp }, token, warning: "Device token is shown once. Store it securely." }, 201);
+  }
+
   const isAdmin = admin(request, env);
   const isAgentPath = path.startsWith("/api/desktop-bridge/agent/");
   const device = isAgentPath ? await deviceIdentity(request, env) : null;
