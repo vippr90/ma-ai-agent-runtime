@@ -27,7 +27,9 @@ async function deviceIdentity(request, env) {
   const hash = await sha256(token);
   const row = await env.DB.prepare("SELECT id, status FROM desktop_bridge_devices WHERE token_hash = ?").bind(hash).first();
   if (!row || row.status !== "active") return null;
-  await env.DB.prepare("UPDATE desktop_bridge_devices SET last_seen_at = ? WHERE id = ?").bind(isoNow(), row.id).run();
+  const timestamp = isoNow();
+  const staleBefore = new Date(Date.now() - 60_000).toISOString();
+  await env.DB.prepare("UPDATE desktop_bridge_devices SET last_seen_at = ? WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)").bind(timestamp, row.id, staleBefore).run();
   return row;
 }
 async function bodyJson(request) {
