@@ -203,3 +203,11 @@ CREATE TABLE IF NOT EXISTS desktop_bridge_commands (
   result_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_desktop_bridge_commands_poll ON desktop_bridge_commands(device_id,status,created_at);
+
+
+CREATE TABLE IF NOT EXISTS desktop_bridge_pairing_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  consumed INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0,1)),
+  consumed_at TEXT
+);
+INSERT OR IGNORE INTO desktop_bridge_pairing_state (id, consumed) VALUES (1, 0);
