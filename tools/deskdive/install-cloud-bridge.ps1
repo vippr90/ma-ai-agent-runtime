@@ -84,7 +84,20 @@ if (Test-Path -LiteralPath $TokenPath) {
         $charCode = [int]$_
         $charCode -ge 33 -and $charCode -le 126
     })
-    if ($pairCode -notmatch '^ma_pair_[a-f0-9]{32}    $deviceToken = $pairResponse.token
+    if ($pairCode -notmatch '^ma_pair_[a-f0-9]{32}$') {
+        $pairCode = $null
+        throw "The pairing code format is invalid. Copy the full code again without quotes."
+    }
+
+    try {
+        $pairResponse = Invoke-RestMethod -Method Post -Uri "$WorkerBase/api/desktop-bridge/pair" -Headers @{ Authorization = "Bearer $pairCode" } -ContentType "application/json" -Body (@{ name = $env:COMPUTERNAME } | ConvertTo-Json -Compress)
+    } catch {
+        $detail = ($_.Exception.Message -replace '[\x00-\x1F\x7F]', ' ').Trim()
+        throw "Cloud pairing request failed. The code may be expired or already used. No token was saved. Details: $detail"
+    } finally {
+        $pairCode = $null
+    }
+    $deviceToken = $pairResponse.token
     if (-not $deviceToken) { throw "Cloud pairing did not return a device token." }
     $secureToken = ConvertTo-SecureString -String $deviceToken -AsPlainText -Force
     $encryptedToken = ConvertFrom-SecureString -SecureString $secureToken
