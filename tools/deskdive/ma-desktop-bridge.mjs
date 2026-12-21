@@ -63,7 +63,7 @@ async function api(path, init = {}) {
   if (!response.ok) throw new Error(data.error || "Bridge API HTTP " + response.status);
   return data;
 }
-async function saveObservation(commandId, result) {
+async function saveObservation(commandId, result, allowDownscaleRetry = true) {
   const blocks = Array.isArray(result?.content) ? result.content : [];
   const imageBlock = blocks.find(item => item?.type === "image" && item?.mimeType === "image/jpeg" && typeof item.data === "string");
   if (!imageBlock) return result;
@@ -77,9 +77,9 @@ async function saveObservation(commandId, result) {
       body: JSON.stringify({ commandId, mimeType: imageBlock.mimeType, data: imageBlock.data, metadata })
     });
   } catch (error) {
-    if (error.message !== "IMAGE_TOO_LARGE") throw error;
+    if (error.message !== "IMAGE_TOO_LARGE" || !allowDownscaleRetry) throw error;
     const smaller = await callTool("desktop_observe", { max_size: [640, 480] });
-    return saveObservation(commandId, smaller);
+    return saveObservation(commandId, smaller, false);
   }
   const compact = blocks.filter(item => item?.type !== "image");
   compact.push({ type: "text", text: JSON.stringify({ visualObservation: saved.observation }) });
