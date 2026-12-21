@@ -26,7 +26,13 @@
 
 Allowed MCP tool names are limited to `desktop_observe`, `desktop_act`, `session_status`, `session_resume`, and `session_stop`. The bridge does not expose a remote shell or arbitrary process execution. DeskDive remains responsible for validating tool arguments and local safety prompts.
 
-## Run the agent (after deployment and pairing)
+## Windows bootstrap
+
+After the bootstrap PR is merged and deployed, run `tools/deskdive/install-cloud-bridge.ps1` once on the Windows PC. It installs a portable, checksum-verified Node.js runtime, downloads the MA agent, pairs with a short-lived one-time code, stores the device token with Windows DPAPI, and registers a per-user logon task. The task runs in the interactive desktop session and reconnects through outbound HTTPS. It does not expose a PC port.
+
+The script is safe to rerun after successful pairing: it reuses the DPAPI-protected device token instead of consuming another pairing code.
+
+## Run the agent manually (diagnostics only)
 
 PowerShell:
 
@@ -36,7 +42,7 @@ $env:MA_DESKTOP_BRIDGE_TOKEN = "<one-time device token>"
 node "D:\Ti Teo\Nhà Phi Mã\MA-DeskDive\ma-desktop-bridge.mjs"
 ```
 
-The agent requires DeskDive v0.4.1 on PATH and Node.js 20+. Keep the token in a protected local secret store for persistent use; do not place it in this repository or a shared config file.
+The agent requires DeskDive v0.4.1 and Node.js 20+. The bootstrap installer manages these dependencies and token protection.
 
 
 ## Visual channel
