@@ -22,9 +22,9 @@
 2. The API returns a device-specific `ma_desktop_...` token. Store it only on the PC; never commit it or paste it into GitHub. The bootstrap installer protects it with Windows DPAPI.
 3. The PC agent polls `GET /api/desktop-bridge/agent/next` with that token.
 4. An authenticated administrator queues a tool call using `POST /api/desktop-bridge/commands` with `{"deviceId":"...","tool":"desktop_observe","arguments":{}}`.
-5. The PC agent invokes the local DeskDive MCP tool. For `desktop_observe`, it sends the JPEG to `POST /api/desktop-bridge/agent/observation` and posts only the observation metadata in the command result.
+5. The PC agent invokes the local DeskDive MCP tool (or the fixed official CLI Resume mapping described below). For `desktop_observe`, it sends the JPEG to `POST /api/desktop-bridge/agent/observation` and posts only the observation metadata in the command result.
 
-Allowed MCP tool names are limited to `desktop_observe`, `desktop_act`, `session_status`, `session_resume`, and `session_stop`. The bridge does not expose a remote shell or arbitrary process execution. DeskDive remains responsible for validating tool arguments and local safety prompts.
+Allowed command names are limited to `desktop_observe`, `desktop_act`, `session_status`, `session_resume`, and `session_stop`. `session_resume` is a special, fixed mapping to the official `deskdive --json session resume` CLI command because DeskDive v0.4.x MCP `session_resume` is read-only. The agent verifies the result with MCP `session_status`. No remote shell, arbitrary executable, or caller-supplied CLI arguments are exposed. DeskDive's daemon remains responsible for session state and its local safety controls.
 
 ## Windows bootstrap
 
@@ -77,3 +77,8 @@ This is a privileged operator path. Never insert arbitrary tool names, shell com
 ## Current limitation
 
 The Worker API, D1 schema, and pairing secret are deployed. A device record exists, but its `last_seen_at` remains null, so the local agent has not been observed polling. The connected Desktop Commander remote-control allowance is exhausted; do not retry it or claim the agent is running. The Visual Bridge changes are not deployed until their PR is merged and the deployment workflow succeeds. Do not tell the user that cloud PC control is live until heartbeat, command execution, and screenshot retrieval are verified. The assistant can use the existing Cloudflare connector as its command interface: insert only allowlisted tool commands into `desktop_bridge_commands`, poll `status`/`result_json`, and retrieve the corresponding `desktop_bridge_observations` image. This avoids Desktop Commander and does not require a separate ChatGPT app. This path is still pending an end-to-end test with a live PC agent.
+
+
+## Explicit session recovery
+
+DeskDive v0.4.x defines MCP `session_resume` as a read-only status check; it does not issue a Resume request. When an authenticated operator queues the already-allowlisted `session_resume` command, the Windows agent invokes exactly `deskdive --json session resume` through the local daemon IPC path, then verifies the state using MCP `session_status`. The command name and arguments are fixed in the agent; remote callers cannot select another executable or pass CLI arguments. A failed CLI request is returned as a failed bridge command. This is the documented DeskDive control path, not a bypass of local confirmation or an arbitrary shell.
