@@ -55,3 +55,8 @@ DeskDive's current upstream MCP interface is stdio/local. It does not provide a 
 - Architecture: https://github.com/lymvista/DeskDive/blob/main/docs/architecture.md
 - Security model: https://github.com/lymvista/DeskDive/blob/main/SECURITY.md
 - Official checksum manifest: https://github.com/lymvista/DeskDive/releases/download/v0.4.1/SHA256SUMS
+
+
+## One-time cloud bridge bootstrap
+
+Use `tools/deskdive/install-cloud-bridge.ps1` after the one-time pairing code is generated. The script installs a portable Node.js 24 runtime with official SHA-256 verification, reuses DeskDive v0.4.1, stores the device token using current-user Windows DPAPI, and creates a Task Scheduler entry that runs only while the user is logged in. It does not require administrator privileges and opens no inbound network port.

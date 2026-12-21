@@ -1,0 +1,142 @@
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+$WorkerBase = "https://ma-cloud-workspace.vippr90.workers.dev"
+$Root = Join-Path $env:LOCALAPPDATA "MA-DeskDive"
+$Downloads = Join-Path $Root "downloads"
+$NodeDir = Join-Path $Root "node"
+$StateDir = Join-Path $Root "state"
+$LogDir = Join-Path $Root "logs"
+$AgentPath = Join-Path $Root "ma-desktop-bridge.mjs"
+$TokenPath = Join-Path $StateDir "device-token.dpapi"
+$RunnerPath = Join-Path $Root "run-agent.ps1"
+$TaskName = "MA-DeskDive-Cloud-Bridge"
+$DeskDiveExe = Join-Path $env:LOCALAPPDATA "DeskDive\bin\deskdive.exe"
+
+New-Item -ItemType Directory -Force -Path $Root, $Downloads, $NodeDir, $StateDir, $LogDir | Out-Null
+
+function ConvertTo-PSLiteral([string]$Value) {
+    return "'" + $Value.Replace("'", "''") + "'"
+}
+
+Write-Host "[1/6] Checking DeskDive..."
+if (-not (Test-Path -LiteralPath $DeskDiveExe)) {
+    $installer = Join-Path $Downloads "install-windows.ps1"
+    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/install-windows.ps1" -OutFile $installer
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $installer -SkipDoctor
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $DeskDiveExe)) {
+        throw "DeskDive installation did not complete. No bridge task was created."
+    }
+}
+
+Write-Host "[2/6] Installing a checksum-verified portable Node.js 24 runtime if needed..."
+$NodeExe = Join-Path $NodeDir "node.exe"
+if (-not (Test-Path -LiteralPath $NodeExe)) {
+    $manifestPath = Join-Path $Downloads "node-SHASUMS256.txt"
+    Invoke-WebRequest -Uri "https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt" -OutFile $manifestPath
+    $entry = Get-Content -LiteralPath $manifestPath | Where-Object { $_ -match '^([a-f0-9]{64})\s+\*?(node-v24\.\d+\.\d+-win-x64\.zip)$' } | Select-Object -First 1
+    if (-not $entry -or $entry -notmatch '^([a-f0-9]{64})\s+\*?(node-v24\.\d+\.\d+-win-x64\.zip)$') {
+        throw "Could not find the official Node.js 24 Windows x64 archive in SHASUMS256.txt."
+    }
+    $expectedHash = $Matches[1].ToLowerInvariant()
+    $archiveName = $Matches[2]
+    $archivePath = Join-Path $Downloads $archiveName
+    Invoke-WebRequest -Uri "https://nodejs.org/dist/latest-v24.x/$archiveName" -OutFile $archivePath
+    $actualHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $expectedHash) {
+        Remove-Item -LiteralPath $archivePath -Force -ErrorAction SilentlyContinue
+        throw "Node.js archive checksum mismatch. Download removed."
+    }
+    $extractDir = Join-Path $Downloads "node-extract"
+    if (Test-Path -LiteralPath $extractDir) { Remove-Item -LiteralPath $extractDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+    Expand-Archive -LiteralPath $archivePath -DestinationPath $extractDir -Force
+    $nodeSource = Get-ChildItem -LiteralPath $extractDir -Filter "node.exe" -File -Recurse | Select-Object -First 1
+    if (-not $nodeSource) { throw "Verified Node.js archive did not contain node.exe." }
+    Copy-Item -Path (Join-Path $nodeSource.Directory.FullName "*") -Destination $NodeDir -Recurse -Force
+}
+$nodeVersion = (& $NodeExe --version).Trim()
+if ($nodeVersion -notmatch '^v(20|22|24)\.') { throw "Unsupported Node.js runtime: $nodeVersion" }
+
+Write-Host "[3/6] Downloading the MA outbound agent..."
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/ma-desktop-bridge.mjs" -OutFile $AgentPath
+
+Write-Host "[4/6] Securing or creating the paired device token..."
+$deviceToken = $null
+if (Test-Path -LiteralPath $TokenPath) {
+    $encryptedToken = (Get-Content -LiteralPath $TokenPath -Raw).Trim()
+    $secureToken = ConvertTo-SecureString -String $encryptedToken
+    $tokenPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+    try { $deviceToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPtr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPtr) }
+} else {
+    $secureCode = Read-Host "Paste the one-time MA pairing code" -AsSecureString
+    $codePtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureCode)
+    try { $pairCode = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($codePtr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($codePtr) }
+    try {
+        $pairResponse = Invoke-RestMethod -Method Post -Uri "$WorkerBase/api/desktop-bridge/pair" -Headers @{ Authorization = "Bearer $pairCode" } -ContentType "application/json" -Body (@{ name = $env:COMPUTERNAME } | ConvertTo-Json -Compress)
+    } catch {
+        throw "One-time pairing failed or expired. No token was saved. Details: $($_.Exception.Message)"
+    } finally {
+        $pairCode = $null
+    }
+    $deviceToken = $pairResponse.token
+    if (-not $deviceToken) { throw "Cloud pairing did not return a device token." }
+    $secureToken = ConvertTo-SecureString -String $deviceToken -AsPlainText -Force
+    $encryptedToken = ConvertFrom-SecureString -SecureString $secureToken
+    Set-Content -LiteralPath $TokenPath -Value $encryptedToken -Encoding ASCII
+}
+
+Write-Host "[5/6] Registering the per-user auto-start task..."
+$runnerTemplate = @'
+$ErrorActionPreference = "Stop"
+$Root = __ROOT__
+$TokenPath = __TOKEN_PATH__
+$NodeExe = __NODE_EXE__
+$AgentPath = __AGENT_PATH__
+$DeskDiveExe = __DESKDIVE_EXE__
+$LogPath = __LOG_PATH__
+$secureToken = ConvertTo-SecureString -String ((Get-Content -LiteralPath $TokenPath -Raw).Trim())
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+try { $deviceToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+$env:MA_DESKTOP_BRIDGE_URL = "https://ma-cloud-workspace.vippr90.workers.dev"
+$env:MA_DESKTOP_BRIDGE_TOKEN = $deviceToken
+$env:DESKDIVE_BIN = $DeskDiveExe
+try { & $NodeExe $AgentPath *>> $LogPath }
+finally { Remove-Item Env:MA_DESKTOP_BRIDGE_TOKEN -ErrorAction SilentlyContinue }
+'@
+$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log")))
+Set-Content -LiteralPath $RunnerPath -Value $runner -Encoding UTF8
+
+$currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$actionArgs = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $RunnerPath + '"'
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $actionArgs
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
+$principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+
+Write-Host "[6/6] Starting the bridge and checking the cloud connection..."
+Start-ScheduledTask -TaskName $TaskName
+Start-Sleep -Seconds 3
+$taskState = (Get-ScheduledTask -TaskName $TaskName).State
+if ($taskState -ne "Running") { throw "The Windows task did not stay running. Check $LogDir for agent.log." }
+$probeHeaders = @{ Authorization = "Bearer $deviceToken" }
+try {
+    $null = Invoke-RestMethod -Method Get -Uri "$WorkerBase/api/desktop-bridge/agent/next" -Headers $probeHeaders
+} catch {
+    throw "The local task was created, but MA Cloud did not accept the device token. Check the task and pairing state."
+}
+Write-Host ""
+Write-Host "MA DeskDive Cloud Bridge has been installed for this Windows user."
+Write-Host "Task: $TaskName"
+Write-Host "Node.js: $nodeVersion"
+Write-Host "Device token: stored with Windows DPAPI (not displayed)."
+Write-Host "Logs: $(Join-Path $LogDir 'agent.log')"
+Write-Host "The bridge starts at Windows sign-in and reconnects automatically."
+Write-Host "This is an outbound HTTPS connection; no inbound PC port is opened."
