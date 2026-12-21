@@ -4,7 +4,7 @@
 **Windows target:** x86_64-pc-windows-msvc  
 **Upstream:** https://github.com/lymvista/DeskDive  
 **Official release archive:** https://github.com/lymvista/DeskDive/releases/tag/v0.4.1  
-**Status:** installer prepared in MA repository; target PC installation not yet executed.
+**Status:** DeskDive v0.4.1 installed and verified on the user's Windows PC on 2026-12-21; daemon and local MCP stdio smoke test passed. MA Cloud bridge is under implementation in PR #39 and is not deployed yet.
 
 ## What is deployable where
 
@@ -47,7 +47,7 @@ DeskDive's current upstream MCP interface is stdio/local. It does not provide a 
 - Do not deploy DeskDive inside the MA Worker.
 - Do not automatically start a persistent daemon or modify an MCP host config.
 - A future MA bridge must be outbound-only, opt-in, device-bound, revocable, allowlisted, auditable, and fail-closed. It must never approve local confirmation gates remotely.
-- Until that bridge exists and the PC is online, DeskDive is **not yet usable by MA Cloud to control the PC**.
+- The local DeskDive runtime is operational. Until PR #39 is validated, deployed, paired and end-to-end tested, DeskDive is **not yet usable by MA Cloud to control the PC**.
 
 ## Source references
 
