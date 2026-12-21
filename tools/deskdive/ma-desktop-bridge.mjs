@@ -63,6 +63,28 @@ async function api(path, init = {}) {
   if (!response.ok) throw new Error(data.error || "Bridge API HTTP " + response.status);
   return data;
 }
+async function saveObservation(commandId, result) {
+  const blocks = Array.isArray(result?.content) ? result.content : [];
+  const imageBlock = blocks.find(item => item?.type === "image" && item?.mimeType === "image/jpeg" && typeof item.data === "string");
+  if (!imageBlock) return result;
+  const textBlock = blocks.find(item => item?.type === "text" && typeof item.text === "string");
+  let metadata = {};
+  if (textBlock) { try { metadata = JSON.parse(textBlock.text); } catch { metadata = { description: textBlock.text.slice(0, 2000) }; } }
+  let saved;
+  try {
+    saved = await api("/api/desktop-bridge/agent/observation", {
+      method: "POST",
+      body: JSON.stringify({ commandId, mimeType: imageBlock.mimeType, data: imageBlock.data, metadata })
+    });
+  } catch (error) {
+    if (error.message !== "IMAGE_TOO_LARGE") throw error;
+    const smaller = await callTool("desktop_observe", { max_size: [640, 480] });
+    return saveObservation(commandId, smaller);
+  }
+  const compact = blocks.filter(item => item?.type !== "image");
+  compact.push({ type: "text", text: JSON.stringify({ visualObservation: saved.observation }) });
+  return { ...result, content: compact, visualObservation: saved.observation };
+}
 async function run() {
   console.log("MA DeskDive Bridge connected in outbound-poll mode.");
   while (!stopped) {
@@ -71,7 +93,10 @@ async function run() {
       if (!data.command) { await sleep(pollMs); continue; }
       const command = data.command;
       try {
-        const result = await callTool(command.tool, command.arguments);
+        const args = { ...(command.arguments || {}) };
+        if (command.tool === "desktop_observe" && !args.max_size) args.max_size = [800, 600];
+        let result = await callTool(command.tool, args);
+        if (command.tool === "desktop_observe") result = await saveObservation(command.id, result);
         await api("/api/desktop-bridge/agent/result", { method: "POST", body: JSON.stringify({ id: command.id, status: "completed", result }) });
         console.log("Completed", command.tool, command.id);
       } catch (error) {
