@@ -182,7 +182,7 @@ while ($true) {
     }
     Start-Sleep -Seconds 10
 }
-'@@
+'@
 $runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__FLAUI_EXE__", (ConvertTo-PSLiteral $FlaUiExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log"))).Replace("__AGENT_SHA256__", $AgentSha256)
 Set-Content -LiteralPath $RunnerPath -Value $runner -Encoding UTF8
 
