@@ -14,10 +14,13 @@ Cloudflare R2 is not currently enabled on the connected MA Cloudflare account (t
 
 ## Safe installation path
 
-Run the pinned installer from a PowerShell window on the Windows PC:
+Download the installer, inspect it, then run the local copy from PowerShell on the Windows PC:
 
 ```powershell
-irm https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/install-windows.ps1 | iex
+$installer = Join-Path $env:TEMP 'install-deskdive.ps1'
+Invoke-WebRequest 'https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/install-windows.ps1' -OutFile $installer
+Get-Content $installer   # review before execution
+powershell -NoProfile -ExecutionPolicy Bypass -File $installer
 ```
 
 The script:
