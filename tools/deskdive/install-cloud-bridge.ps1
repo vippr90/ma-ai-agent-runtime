@@ -12,8 +12,7 @@ $StateDir = Join-Path $Root "state"
 $LogDir = Join-Path $Root "logs"
 $AgentPath = Join-Path $Root "ma-desktop-bridge.mjs"
 $ResidentDaemonPath = Join-Path $Root "resident-daemon.mjs"
-$FlaUiDir = Join-Path $Root "FlaUI-MCP"
-$FlaUiExe = Join-Path $FlaUiDir "FlaUI.Mcp.exe"
+$UiaHelperPath = Join-Path $Root "ma-windows-uia.ps1"
 $TokenPath = Join-Path $StateDir "device-token.dpapi"
 $RunnerPath = Join-Path $Root "run-agent.ps1"
 $TaskName = "MA-DeskDive-Cloud-Bridge"
@@ -80,17 +79,13 @@ if (-not (Test-Path -LiteralPath $NodeExe)) {
 $nodeVersion = (& $NodeExe --version).Trim()
 if ($nodeVersion -notmatch '^v(20|22|24)\.') { throw "Unsupported Node.js runtime: $nodeVersion" }
 
-Write-Host "[3/7] Installing FlaUI semantic UI Automation..."
-# Always stage the helper in the MA downloads folder. $PSScriptRoot is empty
-# when this installer is executed through Invoke-Expression (irm | iex).
-$FlaUiInstaller = Join-Path $Downloads "install-flaui-mcp.ps1"
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/install-flaui-mcp.ps1" -OutFile $FlaUiInstaller
-if (-not (Test-Path -LiteralPath $FlaUiInstaller)) { throw "FlaUI-MCP installer helper was not downloaded." }
-& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $FlaUiInstaller
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $FlaUiExe)) { throw "FlaUI-MCP installation failed." }
+Write-Host "[3/7] Installing the native Windows UI Automation helper..."
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/feat/deskdive-native-uia-bridge/tools/deskdive/ma-windows-uia.ps1" -OutFile $UiaHelperPath
+if (-not (Test-Path -LiteralPath $UiaHelperPath)) { throw "Native Windows UI Automation helper download failed." }
+$UiaHelperSha256 = (Get-FileHash -LiteralPath $UiaHelperPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
 Write-Host "[4/7] Downloading the MA outbound agent..."
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/ma-desktop-bridge.mjs" -OutFile $AgentPath
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/feat/deskdive-native-uia-bridge/tools/deskdive/ma-desktop-bridge.mjs" -OutFile $AgentPath
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/resident-daemon.mjs" -OutFile $ResidentDaemonPath
 if (-not (Test-Path -LiteralPath $ResidentDaemonPath)) { throw "DeskDive resident daemon module download failed." }
 $AgentSha256 = (Get-FileHash -LiteralPath $AgentPath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -143,7 +138,7 @@ $TokenPath = __TOKEN_PATH__
 $NodeExe = __NODE_EXE__
 $AgentPath = __AGENT_PATH__
 $DeskDiveExe = __DESKDIVE_EXE__
-$FlaUiExe = __FLAUI_EXE__
+$UiaHelperPath = __UIA_HELPER_PATH__
 $LogPath = __LOG_PATH__
 
 function Write-BridgeLog([string]$Message) {
@@ -166,7 +161,8 @@ try {
 $env:MA_DESKTOP_BRIDGE_URL = "https://ma-cloud-workspace.vippr90.workers.dev"
 $env:MA_DESKTOP_BRIDGE_TOKEN = $deviceToken
 $env:DESKDIVE_BIN = $DeskDiveExe
-$env:FLAUI_MCP_BIN = $FlaUiExe
+$env:MA_UIA_HELPER = $UiaHelperPath
+$env:MA_UIA_POWERSHELL = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 $env:MA_DESKTOP_BRIDGE_AGENT_SHA256 = "__AGENT_SHA256__"
 Write-BridgeLog "Supervisor started; agent SHA-256=$env:MA_DESKTOP_BRIDGE_AGENT_SHA256"
 
@@ -186,7 +182,7 @@ while ($true) {
     Start-Sleep -Seconds 10
 }
 '@
-$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__FLAUI_EXE__", (ConvertTo-PSLiteral $FlaUiExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log"))).Replace("__AGENT_SHA256__", $AgentSha256)
+$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__UIA_HELPER_PATH__", (ConvertTo-PSLiteral $UiaHelperPath)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log"))).Replace("__AGENT_SHA256__", $AgentSha256)
 Set-Content -LiteralPath $RunnerPath -Value $runner -Encoding UTF8
 
 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
