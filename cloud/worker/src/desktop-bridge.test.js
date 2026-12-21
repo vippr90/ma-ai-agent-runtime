@@ -187,3 +187,44 @@ test("one-time bootstrap pairing code is hashed, consumed once and never echoed"
   assert.ok(claim);
   assert.notEqual(claim.params[1], code);
 });
+
+
+test("semantic UI Automation commands are allowlisted with bounded arguments", async () => {
+  const cases = [
+    ["windows_list_windows", {}],
+    ["windows_snapshot", {}],
+    ["windows_focus", { title: "Settings" }],
+    ["windows_click", { ref: "w1e5" }],
+    ["windows_type", { ref: "w1e6", text: "hello" }],
+    ["windows_fill", { ref: "w1e6", value: "hello" }],
+    ["windows_get_text", { ref: "w1e6" }]
+  ];
+  for (const [tool, args] of cases) {
+    const { env } = fakeEnv();
+    const response = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/commands", {
+      method: "POST", headers: adminHeaders,
+      body: JSON.stringify({ deviceId, tool, arguments: args })
+    }), env);
+    assert.equal(response.status, 201, tool);
+  }
+});
+
+test("semantic UI Automation rejects unsafe or malformed argument shapes", async () => {
+  const cases = [
+    ["windows_click", { ref: "w1e5", doubleClick: true }],
+    ["windows_click", { ref: "w1e5", button: "right" }],
+    ["windows_type", { ref: "w1e6", text: "x", submit: true }],
+    ["windows_type", { ref: "w1e6", text: "x".repeat(4001) }],
+    ["windows_focus", { title: "Settings", handle: "123" }],
+    ["windows_launch", { path: "cmd.exe" }],
+    ["windows_close", { handle: "123" }]
+  ];
+  for (const [tool, args] of cases) {
+    const { env } = fakeEnv();
+    const response = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/commands", {
+      method: "POST", headers: adminHeaders,
+      body: JSON.stringify({ deviceId, tool, arguments: args })
+    }), env);
+    assert.equal(response.status, 400, tool);
+  }
+});
