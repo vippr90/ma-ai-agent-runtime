@@ -117,7 +117,7 @@ test("one-time pairing validates and atomically consumes an unexpired pairing wi
   }), env);
   assert.equal(response.status, 201);
   const data = await response.json();
-  assert.match(data.token, /^ma_desktop_[0-9a-f-]{36}\\.[0-9a-f]{64}$/);
+  assert.match(data.token, /^ma_desktop_[0-9a-f-]{36}\.[0-9a-f]{64}$/);
   const claim = statements.find(x => x.sql.includes("UPDATE desktop_bridge_pairing_state"));
   assert.ok(claim);
   assert.match(claim.sql, /expires_at > \\?/);
