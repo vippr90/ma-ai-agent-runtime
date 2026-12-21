@@ -58,7 +58,7 @@ export async function handleDesktopBridge(request, env) {
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
     if (!name) return json({ error: "DEVICE_NAME_REQUIRED" }, 400);
     const pairing = await env.DB.prepare("SELECT consumed FROM desktop_bridge_pairing_state WHERE id = 1").first();
-    if (!pairing || pairing.consumed !== 0) return json({ error: "PAIRING_TOKEN_ALREADY_USED" }, 410);
+    if (!pairing || pairing.consumed !== 0 || !pairing.expires_at || pairing.expires_at <= isoNow()) return json({ error: "PAIRING_TOKEN_EXPIRED_OR_USED" }, 410);
     const claimed = await env.DB.prepare("UPDATE desktop_bridge_pairing_state SET consumed = 1, consumed_at = ? WHERE id = 1 AND consumed = 0")
       .bind(isoNow()).run();
     if (!claimed?.meta?.changes) return json({ error: "PAIRING_TOKEN_ALREADY_USED" }, 410);
