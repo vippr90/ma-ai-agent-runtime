@@ -77,10 +77,79 @@ if (Test-Path -LiteralPath $TokenPath) {
     $codePtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureCode)
     try { $pairCode = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($codePtr) }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($codePtr) }
+
+    # Secure console paste may include control characters; remove them before
+    # building an HTTP header and validate the one-time code format.
+    $pairCode = -join ($pairCode.ToCharArray() | Where-Object {
+        $charCode = [int]$_
+        $charCode -ge 33 -and $charCode -le 126
+    })
+    if ($pairCode -notmatch '^ma_pair_[a-f0-9]{32}    $deviceToken = $pairResponse.token
+    if (-not $deviceToken) { throw "Cloud pairing did not return a device token." }
+    $secureToken = ConvertTo-SecureString -String $deviceToken -AsPlainText -Force
+    $encryptedToken = ConvertFrom-SecureString -SecureString $secureToken
+    Set-Content -LiteralPath $TokenPath -Value $encryptedToken -Encoding ASCII
+}
+
+Write-Host "[5/6] Registering the per-user auto-start task..."
+$runnerTemplate = @'
+$ErrorActionPreference = "Stop"
+$Root = __ROOT__
+$TokenPath = __TOKEN_PATH__
+$NodeExe = __NODE_EXE__
+$AgentPath = __AGENT_PATH__
+$DeskDiveExe = __DESKDIVE_EXE__
+$LogPath = __LOG_PATH__
+$secureToken = ConvertTo-SecureString -String ((Get-Content -LiteralPath $TokenPath -Raw).Trim())
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+try { $deviceToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+$env:MA_DESKTOP_BRIDGE_URL = "https://ma-cloud-workspace.vippr90.workers.dev"
+$env:MA_DESKTOP_BRIDGE_TOKEN = $deviceToken
+$env:DESKDIVE_BIN = $DeskDiveExe
+try { & $NodeExe $AgentPath *>> $LogPath }
+finally { Remove-Item Env:MA_DESKTOP_BRIDGE_TOKEN -ErrorAction SilentlyContinue }
+'@
+$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log")))
+Set-Content -LiteralPath $RunnerPath -Value $runner -Encoding UTF8
+
+$currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$actionArgs = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $RunnerPath + '"'
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument $actionArgs
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
+$principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+
+Write-Host "[6/6] Starting the bridge and checking the cloud connection..."
+Start-ScheduledTask -TaskName $TaskName
+Start-Sleep -Seconds 3
+$taskState = (Get-ScheduledTask -TaskName $TaskName).State
+if ($taskState -ne "Running") { throw "The Windows task did not stay running. Check $LogDir for agent.log." }
+$probeHeaders = @{ Authorization = "Bearer $deviceToken" }
+try {
+    $null = Invoke-RestMethod -Method Get -Uri "$WorkerBase/api/desktop-bridge/agent/next" -Headers $probeHeaders
+} catch {
+    throw "The local task was created, but MA Cloud did not accept the device token. Check the task and pairing state."
+}
+Write-Host ""
+Write-Host "MA DeskDive Cloud Bridge has been installed for this Windows user."
+Write-Host "Task: $TaskName"
+Write-Host "Node.js: $nodeVersion"
+Write-Host "Device token: stored with Windows DPAPI (not displayed)."
+Write-Host "Logs: $(Join-Path $LogDir 'agent.log')"
+Write-Host "The bridge starts at Windows sign-in and reconnects automatically."
+Write-Host "This is an outbound HTTPS connection; no inbound PC port is opened."
+) {
+        $pairCode = $null
+        throw "The pairing code format is invalid. Copy the full code again without quotes."
+    }
+
     try {
         $pairResponse = Invoke-RestMethod -Method Post -Uri "$WorkerBase/api/desktop-bridge/pair" -Headers @{ Authorization = "Bearer $pairCode" } -ContentType "application/json" -Body (@{ name = $env:COMPUTERNAME } | ConvertTo-Json -Compress)
     } catch {
-        throw "One-time pairing failed or expired. No token was saved. Details: $($_.Exception.Message)"
+        $detail = ($_.Exception.Message -replace '[\x00-\x1F\x7F]', ' ').Trim()
+        throw "Cloud pairing request failed. The code may be expired or already used. No token was saved. Details: $detail"
     } finally {
         $pairCode = $null
     }
