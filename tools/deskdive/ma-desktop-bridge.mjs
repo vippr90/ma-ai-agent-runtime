@@ -7,7 +7,7 @@ import readline from "node:readline";
 const baseUrl = (process.env.MA_DESKTOP_BRIDGE_URL || "").replace(/\/$/, "");
 const token = process.env.MA_DESKTOP_BRIDGE_TOKEN || "";
 const binary = process.env.DESKDIVE_BIN || "deskdive";
-const pollMs = Math.max(750, Number(process.env.MA_DESKTOP_BRIDGE_POLL_MS || 1500));
+const pollMs = Math.max(750, Number(process.env.MA_DESKTOP_BRIDGE_POLL_MS || 3000));
 if (!/^https:\/\//i.test(baseUrl) || !token.startsWith("ma_desktop_")) {
   console.error("Set MA_DESKTOP_BRIDGE_URL (https://...) and MA_DESKTOP_BRIDGE_TOKEN.");
   process.exit(2);
