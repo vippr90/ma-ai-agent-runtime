@@ -84,6 +84,24 @@ Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-ru
 if (-not (Test-Path -LiteralPath $UiaHelperPath)) { throw "Native Windows UI Automation helper download failed." }
 $UiaHelperSha256 = (Get-FileHash -LiteralPath $UiaHelperPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
+# Execute the helper locally before registering the scheduled task. This catches
+# PowerShell/UI Automation runtime failures instead of reporting a false install.
+$PowerShellExe = Join-Path $env:SystemRoot "System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+$uiaProbeInput = '{"tool":"windows_list_windows","arguments":{}}'
+$uiaProbeOutput = $uiaProbeInput | & $PowerShellExe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $UiaHelperPath
+if ($LASTEXITCODE -ne 0 -or -not $uiaProbeOutput) {
+    throw "Native Windows UI Automation helper failed its local runtime test."
+}
+try {
+    $uiaProbe = ($uiaProbeOutput | Select-Object -Last 1) | ConvertFrom-Json -ErrorAction Stop
+} catch {
+    throw "Native Windows UI Automation helper returned invalid test output."
+}
+if (-not $uiaProbe.ok) {
+    throw ("Native Windows UI Automation test failed: " + [string]$uiaProbe.error)
+}
+Write-Host "Native Windows UI Automation runtime test passed."
+
 Write-Host "[4/7] Downloading the MA outbound agent..."
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/ma-desktop-bridge.mjs" -OutFile $AgentPath
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/resident-daemon.mjs" -OutFile $ResidentDaemonPath
