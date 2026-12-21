@@ -1,13 +1,13 @@
 # MA DeskDive Cloud Bridge (experimental)
 
-**Status:** The outbound PC agent and command relay exist in source. A paired device record exists, but no heartbeat has been confirmed (`last_seen_at` is null). Visual-observation transport is being added; end-to-end screenshot delivery and ChatGPT-side access are not yet verified.
+**Status:** The outbound PC agent, command relay, pairing, and visual-observation transport are deployed. The agent now starts or reuses DeskDive's official resident daemon before launching MCP, so CLI session management and MCP share the same local IPC owner. Live operation must still be verified from a fresh heartbeat and command round trip.
 
 ## Design
 
 - MA Cloud Worker authenticates the administrator and the paired desktop device.
 - D1 stores device hashes and a short-lived command queue.
 - The Windows agent makes outbound HTTPS polling requests only. No inbound PC port, public tunnel, or Desktop Commander dependency is required.
-- The agent starts the local DeskDive MCP stdio process and forwards only allowlisted MCP tool calls.
+- The agent first checks `deskdive --json daemon status`; if unavailable, it starts the official resident service with `deskdive --json daemon start`. It then launches the local DeskDive MCP stdio process, which attaches to the same daemon IPC endpoint, and forwards only allowlisted MCP tool calls.
 - DeskDive remains the local enforcement point for confirmation, physical takeover, and emergency stop. The cloud bridge must not synthesize approvals or disable those controls.
 
 ## Files
@@ -28,7 +28,7 @@ Allowed command names are limited to `desktop_observe`, `desktop_act`, `session_
 
 ## Windows bootstrap
 
-After the bootstrap PR is merged and deployed, run `tools/deskdive/install-cloud-bridge.ps1` once on the Windows PC. It installs a portable, checksum-verified Node.js runtime, downloads the MA agent, pairs with a short-lived one-time code, stores the device token with Windows DPAPI, and registers a per-user logon task. The task runs in the interactive desktop session and reconnects through outbound HTTPS. It does not expose a PC port.
+After the bootstrap PR is merged and deployed, run `tools/deskdive/install-cloud-bridge.ps1` once on the Windows PC. It installs a portable, checksum-verified Node.js runtime, downloads the MA agent, pairs with a short-lived one-time code, stores the device token with Windows DPAPI, and registers a per-user logon task. The task runs in the interactive desktop session and reconnects through outbound HTTPS. On first MCP initialization, the agent checks the daemon status and starts the resident daemon if needed; it does not start a second daemon when one is already available. It does not expose a PC port.
 
 The script is safe to rerun after successful pairing: it reuses the DPAPI-protected device token instead of consuming another pairing code.
 
@@ -76,9 +76,9 @@ This is a privileged operator path. Never insert arbitrary tool names, shell com
 
 ## Current limitation
 
-The Worker API, D1 schema, and pairing secret are deployed. A device record exists, but its `last_seen_at` remains null, so the local agent has not been observed polling. The connected Desktop Commander remote-control allowance is exhausted; do not retry it or claim the agent is running. The Visual Bridge changes are not deployed until their PR is merged and the deployment workflow succeeds. Do not tell the user that cloud PC control is live until heartbeat, command execution, and screenshot retrieval are verified. The assistant can use the existing Cloudflare connector as its command interface: insert only allowlisted tool commands into `desktop_bridge_commands`, poll `status`/`result_json`, and retrieve the corresponding `desktop_bridge_observations` image. This avoids Desktop Commander and does not require a separate ChatGPT app. This path is still pending an end-to-end test with a live PC agent.
+The Worker API, D1 schema, pairing flow, and Visual Bridge are deployed. The connected Desktop Commander remote-control allowance is exhausted; do not retry it. Do not claim live operation without checking a fresh heartbeat, command execution, and screenshot retrieval. Do not tell the user that cloud PC control is live until heartbeat, command execution, and screenshot retrieval are verified. The assistant can use the existing Cloudflare connector as its command interface: insert only allowlisted tool commands into `desktop_bridge_commands`, poll `status`/`result_json`, and retrieve the corresponding `desktop_bridge_observations` image. This avoids Desktop Commander and does not require a separate ChatGPT app. This path is still pending an end-to-end test with a live PC agent.
 
 
 ## Explicit session recovery
 
-DeskDive v0.4.x defines MCP `session_resume` as a read-only status check; it does not issue a Resume request. When an authenticated operator queues the already-allowlisted `session_resume` command, the Windows agent invokes exactly `deskdive --json session resume` through the local daemon IPC path, then verifies the state using MCP `session_status`. The command name and arguments are fixed in the agent; remote callers cannot select another executable or pass CLI arguments. A failed CLI request is returned as a failed bridge command. This is the documented DeskDive control path, not a bypass of local confirmation or an arbitrary shell.
+DeskDive v0.4.x defines MCP `session_resume` as a read-only status check; it does not issue a Resume request. The agent therefore ensures the official resident daemon is running before it starts MCP. When an authenticated operator queues the already-allowlisted `session_resume` command, the Windows agent invokes exactly `deskdive --json session resume` through that daemon's local IPC path, then verifies the state using MCP `session_status`. The command name and arguments are fixed in the agent; remote callers cannot select another executable or pass CLI arguments. A failed CLI request is returned as a failed bridge command. This is the documented DeskDive control path, not a bypass of local confirmation or an arbitrary shell.

@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import readline from "node:readline";
+import { ensureResidentDaemon } from "./resident-daemon.mjs";
 
 const baseUrl = (process.env.MA_DESKTOP_BRIDGE_URL || "").replace(/\/$/, "");
 const token = process.env.MA_DESKTOP_BRIDGE_TOKEN || "";
@@ -14,6 +15,8 @@ if (!/^https:\/\//i.test(baseUrl) || !token.startsWith("ma_desktop_")) {
 }
 
 let child, nextId = 1, pending = new Map(), stopped = false, mcpReady = false;
+let daemonReady = false;
+let daemonInitPromise = null;
 function startMcp() {
   child = spawn(binary, ["mcp", "--headless"], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   const lines = readline.createInterface({ input: child.stdout });
@@ -34,6 +37,47 @@ function startMcp() {
   });
   return child;
 }
+function runDeskDiveCli(args, timeoutMs = 20_000) {
+  return new Promise(resolve => {
+    let stdout = "", stderr = "", settled = false;
+    let timer;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    let proc;
+    try {
+      proc = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    } catch (error) {
+      finish({ code: null, stdout, stderr: String(error.message || error) });
+      return;
+    }
+    timer = setTimeout(() => {
+      proc.kill();
+      finish({ code: null, stdout, stderr: (stderr + " CLI_TIMEOUT").slice(-4000) });
+    }, timeoutMs);
+    proc.stdout.setEncoding("utf8");
+    proc.stderr.setEncoding("utf8");
+    proc.stdout.on("data", chunk => { stdout = (stdout + chunk).slice(-12000); });
+    proc.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-4000); });
+    proc.on("error", error => finish({ code: null, stdout, stderr: String(error.message || error) }));
+    proc.on("close", code => finish({ code, stdout, stderr }));
+  });
+}
+async function ensureDeskDiveDaemon() {
+  if (daemonReady) return;
+  if (!daemonInitPromise) {
+    daemonInitPromise = ensureResidentDaemon({
+      runCli: runDeskDiveCli,
+      sleepFn: sleep,
+      log: message => console.log(message)
+    }).then(() => { daemonReady = true; });
+  }
+  try { await daemonInitPromise; }
+  finally { daemonInitPromise = null; }
+}
 function rpc(method, params) {
   if (!child) startMcp();
   const id = nextId++;
@@ -46,6 +90,7 @@ function rpc(method, params) {
   });
 }
 async function initialize() {
+  await ensureDeskDiveDaemon();
   const result = await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ma-desktop-bridge", version: "0.1.0" } });
   if (result.error) throw new Error(result.error.message || "MCP initialize failed");
   if (child) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
@@ -88,42 +133,22 @@ async function saveObservation(commandId, result, allowDownscaleRetry = true) {
 // DeskDive v0.4.x intentionally exposes MCP session_resume as a read-only
 // status check. Use the official, narrowly-scoped CLI command for an explicit
 // operator Resume request; never expose arbitrary process execution remotely.
-function resumeSessionViaCli() {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(binary, ["--json", "session", "resume"], {
-      stdio: ["ignore", "pipe", "pipe"], windowsHide: true
-    });
-    let stdout = "", stderr = "", settled = false;
-    const finish = (error, value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) reject(error); else resolve(value);
-    };
-    const timer = setTimeout(() => {
-      proc.kill();
-      finish(new Error("DESKDIVE_SESSION_RESUME_TIMEOUT"));
-    }, 20_000);
-    proc.stdout.setEncoding("utf8");
-    proc.stderr.setEncoding("utf8");
-    proc.stdout.on("data", chunk => { stdout = (stdout + chunk).slice(-12000); });
-    proc.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-4000); });
-    proc.on("error", error => finish(new Error("DESKDIVE_CLI_START_FAILED: " + error.message)));
-    proc.on("close", code => {
-      if (code !== 0) {
-        finish(new Error(("DESKDIVE_SESSION_RESUME_FAILED: " + (stderr || stdout || "exit " + code)).replace(/[\\x00-\\x1f\\x7f]/g, " ").slice(0, 500)));
-        return;
-      }
-      let parsed = null;
-      try { parsed = stdout.trim() ? JSON.parse(stdout.trim()) : null; } catch { /* preserve bounded raw output */ }
-      finish(null, { exitCode: code, response: parsed ?? stdout.trim().slice(0, 4000) });
-    });
-  });
+async function resumeSessionViaCli() {
+  const result = await runDeskDiveCli(["--json", "session", "resume"], 20_000);
+  if (result.code !== 0) {
+    const detail = (result.stderr || result.stdout || "exit " + result.code)
+      .replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 500);
+    throw new Error("DESKDIVE_SESSION_RESUME_FAILED: " + detail);
+  }
+  let parsed = null;
+  try { parsed = result.stdout.trim() ? JSON.parse(result.stdout.trim()) : null; } catch { /* bounded raw output below */ }
+  return { exitCode: result.code, response: parsed ?? result.stdout.trim().slice(0, 4000) };
 }
 
 async function run() {
   console.log("MA DeskDive Bridge connected in outbound-poll mode.");
   console.log("MA_DESKTOP_BRIDGE_AGENT_SHA256=" + (process.env.MA_DESKTOP_BRIDGE_AGENT_SHA256 || "unknown"));
+  await ensureDeskDiveDaemon();
   while (!stopped) {
     try {
       const data = await api("/api/desktop-bridge/agent/next");
