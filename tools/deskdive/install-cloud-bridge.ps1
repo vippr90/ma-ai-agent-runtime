@@ -18,6 +18,22 @@ $DeskDiveExe = Join-Path $env:LOCALAPPDATA "DeskDive\bin\deskdive.exe"
 
 New-Item -ItemType Directory -Force -Path $Root, $Downloads, $NodeDir, $StateDir, $LogDir | Out-Null
 
+# Stop the previous scheduled-task process before replacing its script. A running
+# Node process keeps the old JavaScript in memory even after the file is updated.
+$existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+if ($existingTask -and $existingTask.State -eq "Running") {
+    Write-Host "Stopping the existing bridge so the updated agent can take effect..."
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+    $deadline = (Get-Date).AddSeconds(20)
+    do {
+        Start-Sleep -Milliseconds 500
+        $existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    } while ($existingTask -and $existingTask.State -eq "Running" -and (Get-Date) -lt $deadline)
+    if ($existingTask -and $existingTask.State -eq "Running") {
+        throw "The previous bridge process did not stop. No files were replaced."
+    }
+}
+
 function ConvertTo-PSLiteral([string]$Value) {
     return "'" + $Value.Replace("'", "''") + "'"
 }
@@ -63,6 +79,7 @@ if ($nodeVersion -notmatch '^v(20|22|24)\.') { throw "Unsupported Node.js runtim
 
 Write-Host "[3/6] Downloading the MA outbound agent..."
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/ma-desktop-bridge.mjs" -OutFile $AgentPath
+$AgentSha256 = (Get-FileHash -LiteralPath $AgentPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
 Write-Host "[4/6] Securing or creating the paired device token..."
 $deviceToken = $null
@@ -120,10 +137,11 @@ finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
 $env:MA_DESKTOP_BRIDGE_URL = "https://ma-cloud-workspace.vippr90.workers.dev"
 $env:MA_DESKTOP_BRIDGE_TOKEN = $deviceToken
 $env:DESKDIVE_BIN = $DeskDiveExe
+$env:MA_DESKTOP_BRIDGE_AGENT_SHA256 = "__AGENT_SHA256__"
 try { & $NodeExe $AgentPath *>> $LogPath }
 finally { Remove-Item Env:MA_DESKTOP_BRIDGE_TOKEN -ErrorAction SilentlyContinue }
 '@
-$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log")))
+$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log")).Replace("__AGENT_SHA256__", $AgentSha256)
 Set-Content -LiteralPath $RunnerPath -Value $runner -Encoding UTF8
 
 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name

@@ -123,6 +123,7 @@ function resumeSessionViaCli() {
 
 async function run() {
   console.log("MA DeskDive Bridge connected in outbound-poll mode.");
+  console.log("MA_DESKTOP_BRIDGE_AGENT_SHA256=" + (process.env.MA_DESKTOP_BRIDGE_AGENT_SHA256 || "unknown"));
   while (!stopped) {
     try {
       const data = await api("/api/desktop-bridge/agent/next");
