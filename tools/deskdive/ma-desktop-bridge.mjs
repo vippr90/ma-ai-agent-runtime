@@ -49,8 +49,10 @@ async function initialize() {
   const result = await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ma-desktop-bridge", version: "0.1.0" } });
   if (result.error) throw new Error(result.error.message || "MCP initialize failed");
   if (child) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+  mcpReady = true;
 }
 async function callTool(tool, args) {
+  if (!mcpReady) await initialize();
   const response = await rpc("tools/call", { name: tool, arguments: args });
   if (response.error) throw new Error(response.error.message || "MCP tool failed");
   return response.result;
