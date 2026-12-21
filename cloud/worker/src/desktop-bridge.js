@@ -4,7 +4,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 const isoNow = () => new Date().toISOString();
 const uuid = () => crypto.randomUUID();
 const allowedTools = new Set(["desktop_observe", "desktop_act", "session_status", "session_resume", "session_stop"]);
-const maxPayloadBytes = 16 * 1024;
+const maxPayloadBytes = 512 * 1024;
 
 async function sha256(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -115,7 +115,7 @@ export async function handleDesktopBridge(request, env) {
     let body;
     try { body = await bodyJson(request); } catch { return json({ error: "INVALID_JSON_OR_TOO_LARGE" }, 400); }
     if (typeof body.id !== "string" || !["completed", "failed"].includes(body.status)) return json({ error: "INVALID_RESULT" }, 400);
-    const resultJson = JSON.stringify(body.result ?? null).slice(0, 12000);
+    const resultJson = JSON.stringify(body.result ?? null).slice(0, 450000);
     const timestamp = isoNow();
     const saved = await env.DB.prepare("UPDATE desktop_bridge_commands SET status = ?, result_json = ?, completed_at = ? WHERE id = ? AND device_id = ? AND status = 'running'")
       .bind(body.status, resultJson, timestamp, body.id, device.id).run();
