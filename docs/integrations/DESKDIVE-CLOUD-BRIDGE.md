@@ -1,6 +1,6 @@
 # MA DeskDive Cloud Bridge (experimental)
 
-**Status:** implementation scaffold on `feat/deskdive-cloud-bridge`; not deployed or end-to-end verified yet.
+**Status:** MA Cloud Worker and D1 schema deployed successfully on 2026-12-21. CI passed on Node.js 20/22/24. The PC is not yet paired; one-time pairing endpoint is enabled and a local bootstrap installer is prepared.
 
 ## Design
 
@@ -18,8 +18,8 @@
 
 ## API flow
 
-1. An authenticated MA administrator creates a device with `POST /api/desktop-bridge/devices` and a JSON body such as `{"name":"DESKTOP-LTORF8J"}`.
-2. The API returns a one-time `ma_desktop_...` token. Store it only on the PC; never commit it or paste it into GitHub.
+1. A one-time `MA_DESKTOP_PAIR_TOKEN` secret authorizes `POST /api/desktop-bridge/pair` with a JSON body such as `{"name":"DESKTOP-LTORF8J"}`. The pairing window is stored in D1, expires, and can be consumed only once.
+2. The API returns a device-specific `ma_desktop_...` token. Store it only on the PC; never commit it or paste it into GitHub. The bootstrap installer protects it with Windows DPAPI.
 3. The PC agent polls `GET /api/desktop-bridge/agent/next` with that token.
 4. An authenticated administrator queues a tool call using `POST /api/desktop-bridge/commands` with `{"deviceId":"...","tool":"desktop_observe","arguments":{}}`.
 5. The PC agent invokes the local DeskDive MCP tool and posts the result to `POST /api/desktop-bridge/agent/result`.
@@ -50,4 +50,4 @@ The agent requires DeskDive v0.4.1 on PATH and Node.js 20+. Keep the token in a 
 
 ## Current limitation
 
-The API and agent are a first implementation, not yet deployed. Do not tell the user that cloud PC control is live until the Worker deployment, pairing, local agent start, and an end-to-end screenshot round trip have all succeeded.
+The Worker API, D1 schema, and pairing secret are deployed. The PC has not yet been paired because the connected Desktop Commander remote-control allowance is exhausted. A one-click bootstrap installer is prepared for the user to run locally. Do not tell the user that cloud PC control is live until pairing, local agent start, and an end-to-end screenshot round trip have all succeeded. The ChatGPT-side command interface still needs to be connected to the MA Core command router before this chat can invoke desktop actions directly.
