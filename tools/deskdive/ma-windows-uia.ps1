@@ -65,10 +65,10 @@ function Invoke-WindowCommand($Request) {
     }
     "windows_focus" {
       $window=$null
-      if (-not [string]::IsNullOrWhiteSpace([string]$args.handle)) { $window=Get-WindowElement ([string]$args.handle) }
-      elseif (-not [string]::IsNullOrWhiteSpace([string]$args.title)) {
+      if (-not [string]::IsNullOrWhiteSpace([string]$commandArgs.handle)) { $window=Get-WindowElement ([string]$commandArgs.handle) }
+      elseif (-not [string]::IsNullOrWhiteSpace([string]$commandArgs.title)) {
         $all=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
-        foreach ($candidate in $all) { try { if ($candidate.Current.Name -like ("*"+[string]$args.title+"*")) { $window=$candidate; break } } catch {} }
+        foreach ($candidate in $all) { try { if ($candidate.Current.Name -like ("*"+[string]$commandArgs.title+"*")) { $window=$candidate; break } } catch {} }
       }
       if ($null -eq $window) { throw "WINDOW_NOT_FOUND" }
       $window.SetFocus(); $hwnd=[IntPtr]([int]$window.Current.NativeWindowHandle)
@@ -76,31 +76,31 @@ function Invoke-WindowCommand($Request) {
       return @{focused=$true;handle=[string]$window.Current.NativeWindowHandle;title=$window.Current.Name}
     }
     "windows_click" {
-      $element=Get-ReferencedElement ([string]$args.ref); $pattern=$null
+      $element=Get-ReferencedElement ([string]$commandArgs.ref); $pattern=$null
       if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { $pattern.Invoke() }
       elseif ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)) { $pattern.Select() }
       elseif ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) { $pattern.Toggle() }
       else { throw "ELEMENT_HAS_NO_INVOKE_SELECTION_OR_TOGGLE_PATTERN" }
-      return @{clicked=$true;ref=[string]$args.ref}
+      return @{clicked=$true;ref=[string]$commandArgs.ref}
     }
-    "windows_get_text" { $element=Get-ReferencedElement ([string]$args.ref); return @{ref=[string]$args.ref;text=(Get-ElementValue $element);name=$element.Current.Name} }
+    "windows_get_text" { $element=Get-ReferencedElement ([string]$commandArgs.ref); return @{ref=[string]$commandArgs.ref;text=(Get-ElementValue $element);name=$element.Current.Name} }
     "windows_fill" {
-      $element=Get-ReferencedElement ([string]$args.ref); $pattern=$null
+      $element=Get-ReferencedElement ([string]$commandArgs.ref); $pattern=$null
       if (-not $element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)) { throw "ELEMENT_HAS_NO_VALUE_PATTERN" }
       if ($pattern.Current.IsReadOnly) { throw "ELEMENT_VALUE_IS_READ_ONLY" }
-      $pattern.SetValue([string]$args.value); return @{filled=$true;ref=[string]$args.ref}
+      $pattern.SetValue([string]$commandArgs.value); return @{filled=$true;ref=[string]$commandArgs.ref}
     }
     "windows_type" {
-      $element=Get-ReferencedElement ([string]$args.ref); $element.SetFocus(); $pattern=$null
+      $element=Get-ReferencedElement ([string]$commandArgs.ref); $element.SetFocus(); $pattern=$null
       if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)) {
         if ($pattern.Current.IsReadOnly) { throw "ELEMENT_VALUE_IS_READ_ONLY" }
-        $pattern.SetValue([string]$pattern.Current.Value+[string]$args.text)
+        $pattern.SetValue([string]$pattern.Current.Value+[string]$commandArgs.text)
       } else {
-        $text=[string]$args.text
+        $text=[string]$commandArgs.text
         $escaped=$text.Replace("{","{{").Replace("}","}}").Replace("+","{+}").Replace("^","{^}").Replace("%","{%}").Replace("~","{~}").Replace("(","{(}").Replace(")","{)}")
         [System.Windows.Forms.SendKeys]::SendWait($escaped)
       }
-      return @{typed=$true;ref=[string]$args.ref;length=([string]$args.text).Length}
+      return @{typed=$true;ref=[string]$commandArgs.ref;length=([string]$commandArgs.text).Length}
     }
     default { throw "UNSUPPORTED_WINDOWS_AUTOMATION_TOOL" }
   }
