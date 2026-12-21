@@ -145,6 +145,7 @@ async function initialize() {
   mcpReady = true;
 }
 async function callTool(tool, args) {
+  if (tool.startsWith("windows_")) return callSemanticTool(tool, args);
   if (!mcpReady) await initialize();
   const response = await rpc("tools/call", { name: tool, arguments: args });
   if (response.error) throw new Error(response.error.message || "MCP tool failed");
@@ -231,6 +232,6 @@ async function run() {
     }
   }
 }
-process.on("SIGINT", () => { stopped = true; child?.kill(); });
-process.on("SIGTERM", () => { stopped = true; child?.kill(); });
+process.on("SIGINT", () => { stopped = true; child?.kill(); semanticChild?.kill(); });
+process.on("SIGTERM", () => { stopped = true; child?.kill(); semanticChild?.kill(); });
 run().catch(error => { console.error(error); process.exit(1); });
