@@ -80,12 +80,12 @@ $nodeVersion = (& $NodeExe --version).Trim()
 if ($nodeVersion -notmatch '^v(20|22|24)\.') { throw "Unsupported Node.js runtime: $nodeVersion" }
 
 Write-Host "[3/7] Installing the native Windows UI Automation helper..."
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/feat/deskdive-native-uia-bridge/tools/deskdive/ma-windows-uia.ps1" -OutFile $UiaHelperPath
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/ma-windows-uia.ps1" -OutFile $UiaHelperPath
 if (-not (Test-Path -LiteralPath $UiaHelperPath)) { throw "Native Windows UI Automation helper download failed." }
 $UiaHelperSha256 = (Get-FileHash -LiteralPath $UiaHelperPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
 Write-Host "[4/7] Downloading the MA outbound agent..."
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/feat/deskdive-native-uia-bridge/tools/deskdive/ma-desktop-bridge.mjs" -OutFile $AgentPath
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/ma-desktop-bridge.mjs" -OutFile $AgentPath
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/resident-daemon.mjs" -OutFile $ResidentDaemonPath
 if (-not (Test-Path -LiteralPath $ResidentDaemonPath)) { throw "DeskDive resident daemon module download failed." }
 $AgentSha256 = (Get-FileHash -LiteralPath $AgentPath -Algorithm SHA256).Hash.ToLowerInvariant()
