@@ -36,7 +36,8 @@ jobs:
         run: |
           $paths = @(
             "tools/deskdive/install-windows.ps1",
-            "tools/deskdive/install-cloud-bridge.ps1"
+            "tools/deskdive/install-cloud-bridge.ps1",
+            "tools/deskdive/install-flaui-mcp.ps1"
           )
           foreach ($path in $paths) {
             $tokens = $null
