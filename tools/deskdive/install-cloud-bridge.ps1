@@ -141,7 +141,7 @@ $env:MA_DESKTOP_BRIDGE_AGENT_SHA256 = "__AGENT_SHA256__"
 try { & $NodeExe $AgentPath *>> $LogPath }
 finally { Remove-Item Env:MA_DESKTOP_BRIDGE_TOKEN -ErrorAction SilentlyContinue }
 '@
-$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log")).Replace("__AGENT_SHA256__", $AgentSha256)
+$runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log"))).Replace("__AGENT_SHA256__", $AgentSha256)
 Set-Content -LiteralPath $RunnerPath -Value $runner -Encoding UTF8
 
 $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
