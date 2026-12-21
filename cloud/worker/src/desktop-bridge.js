@@ -77,6 +77,65 @@ export async function handleDesktopBridge(request, env) {
   if (isAgentPath && !device) return json({ error: "DEVICE_UNAUTHORIZED" }, 401);
   if (!isAgentPath && !isAdmin) return json({ error: "ADMIN_UNAUTHORIZED" }, 401);
 
+  if (path === "/api/desktop-bridge/agent/observation" && request.method === "POST") {
+    let body;
+    try { body = await bodyJson(request); } catch { return json({ error: "INVALID_JSON_OR_TOO_LARGE" }, 400); }
+    if (typeof body.commandId !== "string" || body.mimeType !== "image/jpeg" ||
+        typeof body.data !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.data) ||
+        body.data.length % 4 !== 0) return json({ error: "INVALID_OBSERVATION" }, 400);
+    const byteLength = Math.floor(body.data.length * 3 / 4) - (body.data.endsWith("==") ? 2 : body.data.endsWith("=") ? 1 : 0);
+    if (byteLength < 1 || byteLength > 286720) return json({ error: "IMAGE_TOO_LARGE" }, 413);
+    const metadata = body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) ? body.metadata : {};
+    const metadataJson = JSON.stringify(metadata);
+    if (metadataJson.length > 12000) return json({ error: "OBSERVATION_METADATA_TOO_LARGE" }, 413);
+    const command = await env.DB.prepare("SELECT id FROM desktop_bridge_commands WHERE id = ? AND device_id = ? AND status = 'running'")
+      .bind(body.commandId, device.id).first();
+    if (!command) return json({ error: "COMMAND_NOT_FOUND_OR_NOT_RUNNING" }, 404);
+    const id = uuid(), timestamp = isoNow();
+    await env.DB.prepare("INSERT INTO desktop_bridge_observations (id, device_id, command_id, mime_type, image_base64, metadata_json, byte_length, created_at) VALUES (?, ?, ?, 'image/jpeg', ?, ?, ?, ?)")
+      .bind(id, device.id, body.commandId, body.data, metadataJson, byteLength, timestamp).run();
+    await env.DB.prepare("DELETE FROM desktop_bridge_observations WHERE device_id = ? AND id <> ?")
+      .bind(device.id, id).run();
+    await env.DB.prepare("INSERT INTO events (id, event_type, detail, created_at) VALUES (?, 'desktop_bridge.observation.received', ?, ?)")
+      .bind(uuid(), id + ":" + byteLength, timestamp).run();
+    return json({ ok: true, observation: { id, mimeType: "image/jpeg", byteLength, createdAt: timestamp, metadata } }, 201);
+  }
+
+  if (path === "/api/desktop-bridge/observations/latest" && request.method === "GET") {
+    const deviceId = url.searchParams.get("deviceId");
+    if (!deviceId) return json({ error: "DEVICE_ID_REQUIRED" }, 400);
+    const observation = await env.DB.prepare("SELECT id, mime_type, image_base64, metadata_json, byte_length, created_at FROM desktop_bridge_observations WHERE device_id = ? ORDER BY created_at DESC LIMIT 1")
+      .bind(deviceId).first();
+    if (!observation) return json({ error: "OBSERVATION_NOT_FOUND" }, 404);
+    if (Date.now() - Date.parse(observation.created_at) > 15 * 60_000) {
+      await env.DB.prepare("DELETE FROM desktop_bridge_observations WHERE id = ?").bind(observation.id).run();
+      return json({ error: "OBSERVATION_EXPIRED" }, 410);
+    }
+    return json({
+      observation: {
+        id: observation.id, mimeType: observation.mime_type, byteLength: observation.byte_length,
+        createdAt: observation.created_at, metadata: JSON.parse(observation.metadata_json),
+        data: observation.image_base64
+      }
+    });
+  }
+
+  const imageRoute = path.match(/^\/api\/desktop-bridge\/observations\/([0-9a-f-]{36})\/image$/i);
+  if (imageRoute && request.method === "GET") {
+    const observation = await env.DB.prepare("SELECT id, mime_type, image_base64, created_at FROM desktop_bridge_observations WHERE id = ?")
+      .bind(imageRoute[1]).first();
+    if (!observation) return json({ error: "OBSERVATION_NOT_FOUND" }, 404);
+    if (Date.now() - Date.parse(observation.created_at) > 15 * 60_000) {
+      await env.DB.prepare("DELETE FROM desktop_bridge_observations WHERE id = ?").bind(observation.id).run();
+      return json({ error: "OBSERVATION_EXPIRED" }, 410);
+    }
+    const binary = Uint8Array.from(atob(observation.image_base64), char => char.charCodeAt(0));
+    return new Response(binary, { headers: {
+      "content-type": observation.mime_type, "cache-control": "private, no-store",
+      "x-observation-id": observation.id
+    }});
+  }
+
   if (path === "/api/desktop-bridge/devices" && request.method === "GET") {
     const rows = await env.DB.prepare("SELECT id, name, status, created_at, last_seen_at FROM desktop_bridge_devices ORDER BY created_at DESC LIMIT 50").all();
     return json({ devices: rows.results || [] });

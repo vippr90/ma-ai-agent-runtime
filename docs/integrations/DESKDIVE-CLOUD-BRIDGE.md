@@ -1,6 +1,6 @@
 # MA DeskDive Cloud Bridge (experimental)
 
-**Status:** MA Cloud Worker and D1 schema deployed successfully on 2026-12-21. CI passed on Node.js 20/22/24. The PC is not yet paired; one-time pairing endpoint is enabled and a local bootstrap installer is prepared.
+**Status:** The outbound PC agent and command relay exist in source. A paired device record exists, but no heartbeat has been confirmed (`last_seen_at` is null). Visual-observation transport is being added; end-to-end screenshot delivery and ChatGPT-side access are not yet verified.
 
 ## Design
 
@@ -14,7 +14,7 @@
 
 - `cloud/worker/src/desktop-bridge.js`: admin pairing, device polling, command queue, result endpoints.
 - `cloud/worker/schema.sql`: D1 tables.
-- `tools/deskdive/ma-desktop-bridge.mjs`: Node.js 20+ outbound agent; zero third-party dependencies.
+- `tools/deskdive/ma-desktop-bridge.mjs`: Node.js 20+ outbound agent; zero third-party dependencies. It extracts DeskDive's JPEG MCP content and uploads it to the authenticated visual-observation endpoint.
 
 ## API flow
 
@@ -22,7 +22,7 @@
 2. The API returns a device-specific `ma_desktop_...` token. Store it only on the PC; never commit it or paste it into GitHub. The bootstrap installer protects it with Windows DPAPI.
 3. The PC agent polls `GET /api/desktop-bridge/agent/next` with that token.
 4. An authenticated administrator queues a tool call using `POST /api/desktop-bridge/commands` with `{"deviceId":"...","tool":"desktop_observe","arguments":{}}`.
-5. The PC agent invokes the local DeskDive MCP tool and posts the result to `POST /api/desktop-bridge/agent/result`.
+5. The PC agent invokes the local DeskDive MCP tool. For `desktop_observe`, it sends the JPEG to `POST /api/desktop-bridge/agent/observation` and posts only the observation metadata in the command result.
 
 Allowed MCP tool names are limited to `desktop_observe`, `desktop_act`, `session_status`, `session_resume`, and `session_stop`. The bridge does not expose a remote shell or arbitrary process execution. DeskDive remains responsible for validating tool arguments and local safety prompts.
 
@@ -38,6 +38,15 @@ node "D:\Ti Teo\Nhà Phi Mã\MA-DeskDive\ma-desktop-bridge.mjs"
 
 The agent requires DeskDive v0.4.1 on PATH and Node.js 20+. Keep the token in a protected local secret store for persistent use; do not place it in this repository or a shared config file.
 
+
+## Visual channel
+
+- `POST /api/desktop-bridge/agent/observation` accepts only authenticated device uploads of JPEG images tied to a currently running command.
+- The image is limited to 280 KiB; the agent requests an 800×600 observation by default and retries at 640×480 if needed.
+- D1 retains only the newest image per device. The admin endpoint `GET /api/desktop-bridge/observations/latest?deviceId=...` returns the image as base64 JSON; `GET /api/desktop-bridge/observations/{id}/image` returns raw JPEG bytes.
+- Retrieval is administrator-authenticated, private/no-store, and observations expire after 15 minutes. R2 is not enabled on this Cloudflare account, so no R2 bucket or paid service is being provisioned.
+- This completes the PC-to-Cloud image transport only. It does not automatically inject an image into a ChatGPT conversation. A supported ChatGPT-side connector or image-returning tool is still required and has not been verified.
+
 ## Operational boundaries
 
 - This removes Desktop Commander's monthly tool-call quota from the control path; it does not remove Cloudflare Free request/CPU/D1 limits.
@@ -50,4 +59,4 @@ The agent requires DeskDive v0.4.1 on PATH and Node.js 20+. Keep the token in a 
 
 ## Current limitation
 
-The Worker API, D1 schema, and pairing secret are deployed. The PC has not yet been paired because the connected Desktop Commander remote-control allowance is exhausted. A one-click bootstrap installer is prepared for the user to run locally. Do not tell the user that cloud PC control is live until pairing, local agent start, and an end-to-end screenshot round trip have all succeeded. The ChatGPT-side command interface still needs to be connected to the MA Core command router before this chat can invoke desktop actions directly.
+The Worker API, D1 schema, and pairing secret are deployed. A device record exists, but its `last_seen_at` remains null, so the local agent has not been observed polling. The connected Desktop Commander remote-control allowance is exhausted; do not retry it or claim the agent is running. The Visual Bridge changes are not deployed until their PR is merged and the deployment workflow succeeds. Do not tell the user that cloud PC control is live until heartbeat, command execution, and screenshot retrieval are verified. The ChatGPT-side command interface still needs to be connected to the MA Core command router before this chat can invoke desktop actions directly.
