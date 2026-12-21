@@ -11,6 +11,7 @@ $NodeDir = Join-Path $Root "node"
 $StateDir = Join-Path $Root "state"
 $LogDir = Join-Path $Root "logs"
 $AgentPath = Join-Path $Root "ma-desktop-bridge.mjs"
+$ResidentDaemonPath = Join-Path $Root "resident-daemon.mjs"
 $FlaUiDir = Join-Path $Root "FlaUI-MCP"
 $FlaUiExe = Join-Path $FlaUiDir "FlaUI.Mcp.exe"
 $TokenPath = Join-Path $StateDir "device-token.dpapi"
@@ -90,6 +91,8 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $FlaUiExe)) { throw "Fl
 
 Write-Host "[4/7] Downloading the MA outbound agent..."
 Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/ma-desktop-bridge.mjs" -OutFile $AgentPath
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/resident-daemon.mjs" -OutFile $ResidentDaemonPath
+if (-not (Test-Path -LiteralPath $ResidentDaemonPath)) { throw "DeskDive resident daemon module download failed." }
 $AgentSha256 = (Get-FileHash -LiteralPath $AgentPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
 Write-Host "[5/7] Securing or creating the paired device token..."
