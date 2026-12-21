@@ -8,6 +8,7 @@ import { ensureResidentDaemon } from "./resident-daemon.mjs";
 const baseUrl = (process.env.MA_DESKTOP_BRIDGE_URL || "").replace(/\/$/, "");
 const token = process.env.MA_DESKTOP_BRIDGE_TOKEN || "";
 const binary = process.env.DESKDIVE_BIN || "deskdive";
+const flauiBinary = process.env.FLAUI_MCP_BIN || "";
 const pollMs = Math.max(750, Number(process.env.MA_DESKTOP_BRIDGE_POLL_MS || 3000));
 if (!/^https:\/\//i.test(baseUrl) || !token.startsWith("ma_desktop_")) {
   console.error("Set MA_DESKTOP_BRIDGE_URL (https://...) and MA_DESKTOP_BRIDGE_TOKEN.");
@@ -15,6 +16,7 @@ if (!/^https:\/\//i.test(baseUrl) || !token.startsWith("ma_desktop_")) {
 }
 
 let child, nextId = 1, pending = new Map(), stopped = false, mcpReady = false;
+let semanticChild, semanticNextId = 1, semanticPending = new Map(), semanticReady = false;
 let daemonReady = false;
 let daemonInitPromise = null;
 function startMcp() {
@@ -36,6 +38,52 @@ function startMcp() {
     child = null;
   });
   return child;
+}
+function startSemanticMcp() {
+  if (!flauiBinary) throw new Error("FLAUI_MCP_NOT_INSTALLED");
+  semanticChild = spawn(flauiBinary, [], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const lines = readline.createInterface({ input: semanticChild.stdout });
+  lines.on("line", line => {
+    let message;
+    try { message = JSON.parse(line); } catch { return; }
+    if (message.id !== undefined && semanticPending.has(message.id)) {
+      const resolve = semanticPending.get(message.id);
+      semanticPending.delete(message.id);
+      resolve(message);
+    }
+  });
+  semanticChild.on("exit", () => {
+    semanticReady = false;
+    for (const resolve of semanticPending.values()) resolve({ error: { message: "FlaUI MCP process exited" } });
+    semanticPending.clear();
+    semanticChild = null;
+  });
+}
+function semanticRpc(method, params) {
+  if (!semanticChild) startSemanticMcp();
+  const id = semanticNextId++;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { semanticPending.delete(id); reject(new Error("FLAUI_MCP_TIMEOUT")); }, 45_000);
+    semanticPending.set(id, message => { clearTimeout(timeout); resolve(message); });
+    semanticChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) }) + "\n", error => {
+      if (error) { clearTimeout(timeout); semanticPending.delete(id); reject(error); }
+    });
+  });
+}
+async function initializeSemanticMcp() {
+  const response = await semanticRpc("initialize", {
+    protocolVersion: "2024-11-05", capabilities: {},
+    clientInfo: { name: "ma-semantic-desktop-bridge", version: "0.1.0" }
+  });
+  if (response.error) throw new Error(response.error.message || "FlaUI MCP initialize failed");
+  if (semanticChild) semanticChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+  semanticReady = true;
+}
+async function callSemanticTool(tool, args) {
+  if (!semanticReady) await initializeSemanticMcp();
+  const response = await semanticRpc("tools/call", { name: tool, arguments: args });
+  if (response.error) throw new Error(response.error.message || "FlaUI tool failed");
+  return response.result;
 }
 function runDeskDiveCli(args, timeoutMs = 20_000) {
   return new Promise(resolve => {
