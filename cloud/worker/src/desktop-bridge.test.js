@@ -181,7 +181,7 @@ test("one-time bootstrap pairing code is hashed, consumed once and never echoed"
   }), env);
   assert.equal(response.status, 201);
   const data = await response.json();
-  assert.match(data.token, /^ma_desktop_[0-9a-f-]{36}\\.[0-9a-f]{64}$/);
+  assert.match(data.token, /^ma_desktop_[0-9a-f-]{36}\.[0-9a-f]{64}$/);
   assert.equal(JSON.stringify(data).includes(code), false);
   const claim = statements.find(x => x.sql.includes("UPDATE desktop_bridge_pairing_codes"));
   assert.ok(claim);
