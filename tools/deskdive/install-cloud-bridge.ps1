@@ -142,18 +142,47 @@ $AgentPath = __AGENT_PATH__
 $DeskDiveExe = __DESKDIVE_EXE__
 $FlaUiExe = __FLAUI_EXE__
 $LogPath = __LOG_PATH__
-$secureToken = ConvertTo-SecureString -String ((Get-Content -LiteralPath $TokenPath -Raw).Trim())
-$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
-try { $deviceToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
-finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+
+function Write-BridgeLog([string]$Message) {
+    $stamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ss.fffK"
+    Add-Content -LiteralPath $LogPath -Value "[$stamp] $Message"
+}
+
+try {
+    $encryptedToken = (Get-Content -LiteralPath $TokenPath -Raw -ErrorAction Stop).Trim()
+    $secureToken = ConvertTo-SecureString -String $encryptedToken -ErrorAction Stop
+    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+    try { $deviceToken = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
+    if ([string]::IsNullOrWhiteSpace($deviceToken)) { throw "Device token decrypted to an empty value." }
+} catch {
+    Write-BridgeLog ("FATAL: unable to load the DPAPI device token: " + $_.Exception.Message)
+    throw
+}
+
 $env:MA_DESKTOP_BRIDGE_URL = "https://ma-cloud-workspace.vippr90.workers.dev"
 $env:MA_DESKTOP_BRIDGE_TOKEN = $deviceToken
 $env:DESKDIVE_BIN = $DeskDiveExe
 $env:FLAUI_MCP_BIN = $FlaUiExe
 $env:MA_DESKTOP_BRIDGE_AGENT_SHA256 = "__AGENT_SHA256__"
-try { & $NodeExe $AgentPath *>> $LogPath }
-finally { Remove-Item Env:MA_DESKTOP_BRIDGE_TOKEN -ErrorAction SilentlyContinue }
-'@
+Write-BridgeLog "Supervisor started; agent SHA-256=$env:MA_DESKTOP_BRIDGE_AGENT_SHA256"
+
+# Keep the scheduled task alive even if Node exits unexpectedly. Each restart
+# is recorded with its exit code; a delay prevents a rapid crash/restart loop.
+while ($true) {
+    try {
+        if (-not (Test-Path -LiteralPath $NodeExe)) { throw "Node executable not found: $NodeExe" }
+        if (-not (Test-Path -LiteralPath $AgentPath)) { throw "Bridge agent not found: $AgentPath" }
+        Write-BridgeLog "Starting MA Desktop Bridge agent."
+        & $NodeExe $AgentPath *>> $LogPath
+        $agentExitCode = $LASTEXITCODE
+        Write-BridgeLog "Agent process exited with code $agentExitCode; restarting in 10 seconds."
+    } catch {
+        Write-BridgeLog ("Agent launch failure: " + $_.Exception.Message + "; retrying in 10 seconds.")
+    }
+    Start-Sleep -Seconds 10
+}
+'@@
 $runner = $runnerTemplate.Replace("__ROOT__", (ConvertTo-PSLiteral $Root)).Replace("__TOKEN_PATH__", (ConvertTo-PSLiteral $TokenPath)).Replace("__NODE_EXE__", (ConvertTo-PSLiteral $NodeExe)).Replace("__AGENT_PATH__", (ConvertTo-PSLiteral $AgentPath)).Replace("__DESKDIVE_EXE__", (ConvertTo-PSLiteral $DeskDiveExe)).Replace("__FLAUI_EXE__", (ConvertTo-PSLiteral $FlaUiExe)).Replace("__LOG_PATH__", (ConvertTo-PSLiteral (Join-Path $LogDir "agent.log"))).Replace("__AGENT_SHA256__", $AgentSha256)
 Set-Content -LiteralPath $RunnerPath -Value $runner -Encoding UTF8
 
