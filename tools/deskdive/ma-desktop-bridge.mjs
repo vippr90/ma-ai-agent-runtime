@@ -85,6 +85,42 @@ async function saveObservation(commandId, result, allowDownscaleRetry = true) {
   compact.push({ type: "text", text: JSON.stringify({ visualObservation: saved.observation }) });
   return { ...result, content: compact, visualObservation: saved.observation };
 }
+// DeskDive v0.4.x intentionally exposes MCP session_resume as a read-only
+// status check. Use the official, narrowly-scoped CLI command for an explicit
+// operator Resume request; never expose arbitrary process execution remotely.
+function resumeSessionViaCli() {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(binary, ["--json", "session", "resume"], {
+      stdio: ["ignore", "pipe", "pipe"], windowsHide: true
+    });
+    let stdout = "", stderr = "", settled = false;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error); else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      proc.kill();
+      finish(new Error("DESKDIVE_SESSION_RESUME_TIMEOUT"));
+    }, 20_000);
+    proc.stdout.setEncoding("utf8");
+    proc.stderr.setEncoding("utf8");
+    proc.stdout.on("data", chunk => { stdout = (stdout + chunk).slice(-12000); });
+    proc.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-4000); });
+    proc.on("error", error => finish(new Error("DESKDIVE_CLI_START_FAILED: " + error.message)));
+    proc.on("close", code => {
+      if (code !== 0) {
+        finish(new Error(("DESKDIVE_SESSION_RESUME_FAILED: " + (stderr || stdout || "exit " + code)).replace(/[\\x00-\\x1f\\x7f]/g, " ").slice(0, 500)));
+        return;
+      }
+      let parsed = null;
+      try { parsed = stdout.trim() ? JSON.parse(stdout.trim()) : null; } catch { /* preserve bounded raw output */ }
+      finish(null, { exitCode: code, response: parsed ?? stdout.trim().slice(0, 4000) });
+    });
+  });
+}
+
 async function run() {
   console.log("MA DeskDive Bridge connected in outbound-poll mode.");
   while (!stopped) {
@@ -95,7 +131,20 @@ async function run() {
       try {
         const args = { ...(command.arguments || {}) };
         if (command.tool === "desktop_observe" && !args.max_size) args.max_size = [800, 600];
-        let result = await callTool(command.tool, args);
+        let result;
+        if (command.tool === "session_resume") {
+          // This branch is reachable only through the existing allowlisted
+          // session_resume command. Arguments are intentionally ignored.
+          const cli = await resumeSessionViaCli();
+          const verification = await callTool("session_status", {});
+          result = {
+            content: [{ type: "text", text: JSON.stringify({ cli, verification }) }],
+            structuredContent: { cli, verification },
+            isError: false
+          };
+        } else {
+          result = await callTool(command.tool, args);
+        }
         if (command.tool === "desktop_observe") result = await saveObservation(command.id, result);
         await api("/api/desktop-bridge/agent/result", { method: "POST", body: JSON.stringify({ id: command.id, status: "completed", result }) });
         console.log("Completed", command.tool, command.id);
