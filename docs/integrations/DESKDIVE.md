@@ -1,6 +1,6 @@
 # DeskDive — MA Integration Assessment
 
-**Status:** Evaluated; source reference recorded; NOT installed or deployed.  
+**Status:** DeskDive v0.4.1 installed and locally verified on the user's Windows PC; MA Cloud bridge implementation is in draft PR #39 and is not deployed.  
 **Upstream:** https://github.com/lymvista/DeskDive  
 **Pinned release reviewed:** v0.4.1  
 **License:** MIT OR Apache-2.0  
@@ -32,7 +32,7 @@ It is not a hosted AI model, browser-only tool, or Cloudflare Worker module.
 
 ## MA decision
 
-Do not deploy DeskDive to the cloud Worker and do not make it a required MA Core dependency. Preserve it as an optional future desktop-I/O candidate. Revisit only if MA adds a separately permissioned desktop bridge and the user explicitly chooses to enable a desktop endpoint.
+Do not deploy DeskDive itself to the cloud Worker. Keep it as the local desktop runtime, connected only through the separately permissioned outbound MA Desktop Bridge. Do not expose its MCP endpoint directly to the Internet.
 
 ## Official references
 
