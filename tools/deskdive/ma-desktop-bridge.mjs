@@ -78,7 +78,7 @@ async function callWindowsAutomation(tool, args) {
       resolve: value => { clearTimeout(timer); resolve(value); },
       reject: error => { clearTimeout(timer); reject(error); }
     };
-    uiaChild.stdin.write(JSON.stringify({ tool, arguments: args }) + "\\n", error => {
+    uiaChild.stdin.write(JSON.stringify({ tool, arguments: args }) + "\n", error => {
       if (error && uiaPending?.timer === timer) {
         uiaPending = null;
         clearTimeout(timer);
