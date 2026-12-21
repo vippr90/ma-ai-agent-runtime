@@ -56,7 +56,7 @@ if (-not (Test-Path -LiteralPath $NodeExe)) {
     Expand-Archive -LiteralPath $archivePath -DestinationPath $extractDir -Force
     $nodeSource = Get-ChildItem -LiteralPath $extractDir -Filter "node.exe" -File -Recurse | Select-Object -First 1
     if (-not $nodeSource) { throw "Verified Node.js archive did not contain node.exe." }
-    Copy-Item -LiteralPath (Join-Path $nodeSource.Directory.FullName "*") -Destination $NodeDir -Recurse -Force
+    Copy-Item -Path (Join-Path $nodeSource.Directory.FullName "*") -Destination $NodeDir -Recurse -Force
 }
 $nodeVersion = (& $NodeExe --version).Trim()
 if ($nodeVersion -notmatch '^v(20|22|24)\.') { throw "Unsupported Node.js runtime: $nodeVersion" }
@@ -124,6 +124,8 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Pr
 Write-Host "[6/6] Starting the bridge and checking the cloud connection..."
 Start-ScheduledTask -TaskName $TaskName
 Start-Sleep -Seconds 3
+$taskState = (Get-ScheduledTask -TaskName $TaskName).State
+if ($taskState -ne "Running") { throw "The Windows task did not stay running. Check $LogDir for agent.log." }
 $probeHeaders = @{ Authorization = "Bearer $deviceToken" }
 try {
     $null = Invoke-RestMethod -Method Get -Uri "$WorkerBase/api/desktop-bridge/agent/next" -Headers $probeHeaders
