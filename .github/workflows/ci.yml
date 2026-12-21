@@ -26,3 +26,23 @@ jobs:
           node --check cloud/worker/src/desktop-bridge.js
           node --check cloud/worker/src/index.js
           node --check tools/deskdive/ma-desktop-bridge.mjs
+
+  powershell-syntax:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse Windows bootstrap scripts
+        shell: pwsh
+        run: |
+          $paths = @(
+            "tools/deskdive/install-windows.ps1",
+            "tools/deskdive/install-cloud-bridge.ps1"
+          )
+          foreach ($path in $paths) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | Format-List | Out-String | Write-Error
+            }
+          }
