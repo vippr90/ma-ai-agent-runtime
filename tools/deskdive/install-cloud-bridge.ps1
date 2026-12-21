@@ -80,11 +80,11 @@ $nodeVersion = (& $NodeExe --version).Trim()
 if ($nodeVersion -notmatch '^v(20|22|24)\.') { throw "Unsupported Node.js runtime: $nodeVersion" }
 
 Write-Host "[3/7] Installing FlaUI semantic UI Automation..."
-$FlaUiInstaller = Join-Path $PSScriptRoot "install-flaui-mcp.ps1"
-if (-not (Test-Path -LiteralPath $FlaUiInstaller)) {
-    $FlaUiInstaller = Join-Path $Downloads "install-flaui-mcp.ps1"
-    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/install-flaui-mcp.ps1" -OutFile $FlaUiInstaller
-}
+# Always stage the helper in the MA downloads folder. $PSScriptRoot is empty
+# when this installer is executed through Invoke-Expression (irm | iex).
+$FlaUiInstaller = Join-Path $Downloads "install-flaui-mcp.ps1"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/vippr90/ma-ai-agent-runtime/main/tools/deskdive/install-flaui-mcp.ps1" -OutFile $FlaUiInstaller
+if (-not (Test-Path -LiteralPath $FlaUiInstaller)) { throw "FlaUI-MCP installer helper was not downloaded." }
 & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $FlaUiInstaller
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $FlaUiExe)) { throw "FlaUI-MCP installation failed." }
 
