@@ -49,19 +49,24 @@ export async function handleDesktopBridge(request, env) {
   if (!path.startsWith("/api/desktop-bridge/")) return null;
 
   if (path === "/api/desktop-bridge/pair" && request.method === "POST") {
-    if (!env.MA_DESKTOP_PAIR_TOKEN) return json({ error: "PAIRING_NOT_CONFIGURED" }, 503);
-    if (!same(request.headers.get("authorization") || "", "Bearer " + env.MA_DESKTOP_PAIR_TOKEN)) {
-      return json({ error: "PAIRING_UNAUTHORIZED" }, 401);
-    }
+    const authorization = request.headers.get("authorization") || "";
+    const legacyPairSecret = Boolean(env.MA_DESKTOP_PAIR_TOKEN && same(authorization, "Bearer " + env.MA_DESKTOP_PAIR_TOKEN));
     let body;
     try { body = await bodyJson(request); } catch { return json({ error: "INVALID_JSON_OR_TOO_LARGE" }, 400); }
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
     if (!name) return json({ error: "DEVICE_NAME_REQUIRED" }, 400);
     const timestamp = isoNow();
-    // Atomically validate and consume the one-time pairing window.
-    const claimed = await env.DB.prepare("UPDATE desktop_bridge_pairing_state SET consumed = 1, consumed_at = ? WHERE id = 1 AND consumed = 0 AND expires_at > ? RETURNING id")
-      .bind(timestamp, timestamp).first();
-    if (!claimed) return json({ error: "PAIRING_TOKEN_EXPIRED_OR_USED" }, 410);
+    if (legacyPairSecret) {
+      const claimed = await env.DB.prepare("UPDATE desktop_bridge_pairing_state SET consumed = 1, consumed_at = ? WHERE id = 1 AND consumed = 0 AND expires_at > ? RETURNING id")
+        .bind(timestamp, timestamp).first();
+      if (!claimed) return json({ error: "PAIRING_TOKEN_EXPIRED_OR_USED" }, 410);
+    } else {
+      const match = /^Bearer (ma_pair_[0-9a-f]{32})$/i.exec(authorization);
+      if (!match) return json({ error: "PAIRING_UNAUTHORIZED" }, 401);
+      const claimed = await env.DB.prepare("UPDATE desktop_bridge_pairing_codes SET consumed_at = ? WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING id")
+        .bind(timestamp, await sha256(match[1]), timestamp).first();
+      if (!claimed) return json({ error: "PAIRING_CODE_EXPIRED_OR_USED" }, 410);
+    }
     const id = uuid();
     const token = "ma_desktop_" + id + "." + randomHex(32);
     await env.DB.prepare("INSERT INTO desktop_bridge_devices (id, name, token_hash, status, created_at, last_seen_at) VALUES (?, ?, ?, 'active', ?, NULL)")
