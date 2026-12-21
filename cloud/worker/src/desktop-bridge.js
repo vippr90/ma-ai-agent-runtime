@@ -105,6 +105,9 @@ export async function handleDesktopBridge(request, env) {
     const timestamp = isoNow();
     await env.DB.prepare("UPDATE desktop_bridge_commands SET status = 'expired', completed_at = ? WHERE device_id = ? AND status = 'queued' AND expires_at <= ?")
       .bind(timestamp, device.id, timestamp).run();
+    const staleRunningBefore = new Date(Date.now() - 5 * 60_000).toISOString();
+    await env.DB.prepare("UPDATE desktop_bridge_commands SET status = 'expired', completed_at = ? WHERE device_id = ? AND status = 'running' AND started_at <= ?")
+      .bind(timestamp, device.id, staleRunningBefore).run();
     const next = await env.DB.prepare("SELECT id, tool_name, arguments_json FROM desktop_bridge_commands WHERE device_id = ? AND status = 'queued' AND expires_at > ? ORDER BY created_at ASC LIMIT 1")
       .bind(device.id, timestamp).first();
     if (!next) return json({ command: null });
