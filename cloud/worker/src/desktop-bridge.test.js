@@ -8,6 +8,7 @@ const commandId = "123e4567-e89b-42d3-a456-426614174001";
 
 function fakeEnv() {
   const statements = [];
+  let observationRow = null;
   const DB = {
     prepare(sql) {
       return {
@@ -16,6 +17,8 @@ function fakeEnv() {
           return {
             async first() {
               if (sql.includes("SELECT id, status FROM desktop_bridge_devices WHERE token_hash")) return { id: deviceId, status: "active" };
+              if (sql.includes("SELECT id FROM desktop_bridge_commands WHERE id")) return { id: commandId };
+              if (sql.includes("SELECT id, mime_type, image_base64, metadata_json, byte_length, created_at FROM desktop_bridge_observations")) return observationRow;
               if (sql.includes("SELECT id FROM desktop_bridge_devices WHERE id")) return { id: deviceId };
               if (sql.includes("SELECT id, tool_name, arguments_json FROM desktop_bridge_commands")) {
                 return { id: commandId, tool_name: "desktop_observe", arguments_json: "{}" };
@@ -23,7 +26,10 @@ function fakeEnv() {
               return null;
             },
             async all() { return { results: [] }; },
-            async run() { return { meta: { changes: 1 } }; }
+            async run() {
+              if (sql.includes("INSERT INTO desktop_bridge_observations")) observationRow = { id: params[0], mime_type: "image/jpeg", image_base64: params[4], metadata_json: params[5], byte_length: params[6], created_at: params[7] };
+              return { meta: { changes: 1 } };
+            }
           };
         }
       };
@@ -121,4 +127,34 @@ test("one-time pairing validates and atomically consumes an unexpired pairing wi
   const claim = statements.find(x => x.sql.includes("UPDATE desktop_bridge_pairing_state"));
   assert.ok(claim);
   assert.match(claim.sql, /expires_at > \\?/);
+});
+
+
+test("paired device can upload a bounded JPEG observation and admin can retrieve it", async () => {
+  const { env, statements } = fakeEnv();
+  const deviceToken = "ma_desktop_" + deviceId + "." + "a".repeat(64);
+  const uploaded = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/agent/observation", {
+    method: "POST", headers: { authorization: "Bearer " + deviceToken, "content-type": "application/json" },
+    body: JSON.stringify({ commandId, mimeType: "image/jpeg", data: "YWJj", metadata: { width: 800, height: 600, observation_id: 7 } })
+  }), env);
+  assert.equal(uploaded.status, 201);
+  const saved = await uploaded.json();
+  assert.equal(saved.observation.byteLength, 3);
+  assert.equal(saved.observation.mimeType, "image/jpeg");
+  assert.ok(statements.some(x => x.sql.includes("INSERT INTO desktop_bridge_observations")));
+  const latest = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/observations/latest?deviceId=" + deviceId, { headers: adminHeaders }), env);
+  assert.equal(latest.status, 200);
+  const payload = await latest.json();
+  assert.equal(payload.observation.data, "YWJj");
+  assert.equal(payload.observation.metadata.width, 800);
+});
+
+test("visual observation upload rejects unsupported image types and oversized data", async () => {
+  const { env } = fakeEnv();
+  const deviceToken = "ma_desktop_" + deviceId + "." + "a".repeat(64);
+  const headers = { authorization: "Bearer " + deviceToken, "content-type": "application/json" };
+  const wrongType = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/agent/observation", { method: "POST", headers, body: JSON.stringify({ commandId, mimeType: "image/png", data: "YWJj" }) }), env);
+  assert.equal(wrongType.status, 400);
+  const tooLarge = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/agent/observation", { method: "POST", headers, body: JSON.stringify({ commandId, mimeType: "image/jpeg", data: "A".repeat(382000) }) }), env);
+  assert.equal(tooLarge.status, 413);
 });
