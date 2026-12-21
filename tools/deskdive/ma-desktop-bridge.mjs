@@ -13,7 +13,7 @@ if (!/^https:\/\//i.test(baseUrl) || !token.startsWith("ma_desktop_")) {
   process.exit(2);
 }
 
-let child, nextId = 1, pending = new Map(), stopped = false;
+let child, nextId = 1, pending = new Map(), stopped = false, mcpReady = false;
 function startMcp() {
   child = spawn(binary, ["mcp", "--headless"], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   const lines = readline.createInterface({ input: child.stdout });
@@ -27,6 +27,7 @@ function startMcp() {
     }
   });
   child.on("exit", () => {
+    mcpReady = false;
     for (const resolve of pending.values()) resolve({ error: { message: "DeskDive MCP process exited" } });
     pending.clear();
     child = null;
