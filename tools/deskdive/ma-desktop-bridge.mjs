@@ -8,7 +8,7 @@ import { ensureResidentDaemon } from "./resident-daemon.mjs";
 const baseUrl = (process.env.MA_DESKTOP_BRIDGE_URL || "").replace(/\/$/, "");
 const token = process.env.MA_DESKTOP_BRIDGE_TOKEN || "";
 const binary = process.env.DESKDIVE_BIN || "deskdive";
-const flauiBinary = process.env.FLAUI_MCP_BIN || "";
+const uiaHelperPath = process.env.MA_UIA_HELPER || "";
 const pollMs = Math.max(750, Number(process.env.MA_DESKTOP_BRIDGE_POLL_MS || 3000));
 if (!/^https:\/\//i.test(baseUrl) || !token.startsWith("ma_desktop_")) {
   console.error("Set MA_DESKTOP_BRIDGE_URL (https://...) and MA_DESKTOP_BRIDGE_TOKEN.");
@@ -16,8 +16,7 @@ if (!/^https:\/\//i.test(baseUrl) || !token.startsWith("ma_desktop_")) {
 }
 
 let child, nextId = 1, pending = new Map(), stopped = false, mcpReady = false;
-let semanticChild, semanticNextId = 1, semanticPending = new Map(), semanticReady = false;
-let semanticToolNames = [];
+let uiaChild, uiaPending = null;
 let daemonReady = false;
 let daemonInitPromise = null;
 function startMcp() {
@@ -40,60 +39,55 @@ function startMcp() {
   });
   return child;
 }
-function startSemanticMcp() {
-  if (!flauiBinary) throw new Error("FLAUI_MCP_NOT_INSTALLED");
-  semanticChild = spawn(flauiBinary, [], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
-  const lines = readline.createInterface({ input: semanticChild.stdout });
+function startWindowsAutomation() {
+  if (!uiaHelperPath) throw new Error("MA_UIA_HELPER_NOT_CONFIGURED");
+  const powershell = process.env.MA_UIA_POWERSHELL || "powershell.exe";
+  uiaChild = spawn(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", uiaHelperPath], {
+    stdio: ["pipe", "pipe", "inherit"], windowsHide: true
+  });
+  const lines = readline.createInterface({ input: uiaChild.stdout });
   lines.on("line", line => {
     let message;
     try { message = JSON.parse(line); } catch { return; }
-    if (message.id !== undefined && semanticPending.has(message.id)) {
-      const resolve = semanticPending.get(message.id);
-      semanticPending.delete(message.id);
-      resolve(message);
-    }
+    const pending = uiaPending;
+    if (pending) { uiaPending = null; pending.resolve(message); }
   });
-  semanticChild.on("exit", () => {
-    semanticReady = false;
-    for (const resolve of semanticPending.values()) resolve({ error: { message: "FlaUI MCP process exited" } });
-    semanticPending.clear();
-    semanticChild = null;
+  uiaChild.on("exit", code => {
+    const pending = uiaPending;
+    uiaPending = null;
+    if (pending) pending.reject(new Error("WINDOWS_UIA_HELPER_EXITED_" + code));
+    uiaChild = null;
+  });
+  uiaChild.on("error", error => {
+    const pending = uiaPending;
+    uiaPending = null;
+    if (pending) pending.reject(error);
+    uiaChild = null;
   });
 }
-function semanticRpc(method, params) {
-  if (!semanticChild) startSemanticMcp();
-  const id = semanticNextId++;
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { semanticPending.delete(id); reject(new Error("FLAUI_MCP_TIMEOUT")); }, 45_000);
-    semanticPending.set(id, message => { clearTimeout(timeout); resolve(message); });
-    semanticChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) }) + "\n", error => {
-      if (error) { clearTimeout(timeout); semanticPending.delete(id); reject(error); }
+async function callWindowsAutomation(tool, args) {
+  if (!uiaChild) startWindowsAutomation();
+  if (uiaPending) throw new Error("WINDOWS_UIA_HELPER_BUSY");
+  const response = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (uiaPending?.timer === timer) uiaPending = null;
+      reject(new Error("WINDOWS_UIA_TIMEOUT"));
+    }, 45_000);
+    uiaPending = {
+      timer,
+      resolve: value => { clearTimeout(timer); resolve(value); },
+      reject: error => { clearTimeout(timer); reject(error); }
+    };
+    uiaChild.stdin.write(JSON.stringify({ tool, arguments: args }) + "\\n", error => {
+      if (error && uiaPending?.timer === timer) {
+        uiaPending = null;
+        clearTimeout(timer);
+        reject(error);
+      }
     });
   });
-}
-async function initializeSemanticMcp() {
-  const response = await semanticRpc("initialize", {
-    protocolVersion: "2024-11-05", capabilities: {},
-    clientInfo: { name: "ma-semantic-desktop-bridge", version: "0.1.0" }
-  });
-  if (response.error) throw new Error(response.error.message || "FlaUI MCP initialize failed");
-  if (semanticChild) semanticChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
-  const listed = await semanticRpc("tools/list", {});
-  if (listed.error) throw new Error("FLAUI_TOOLS_LIST_FAILED: " + (listed.error.message || "unknown"));
-  semanticToolNames = Array.isArray(listed.result?.tools) ? listed.result.tools.map(item => item?.name).filter(name => typeof name === "string") : [];
-  console.log("FlaUI MCP advertised tools: " + semanticToolNames.join(", "));
-  if (!semanticToolNames.length) throw new Error("FLAUI_NO_TOOLS_ADVERTISED");
-  semanticReady = true;
-}
-async function callSemanticTool(tool, args) {
-  if (!semanticReady) await initializeSemanticMcp();
-  const actualName = semanticToolNames.includes(tool) ? tool :
-    semanticToolNames.find(name => name.toLowerCase() === tool.toLowerCase()) ||
-    semanticToolNames.find(name => name.toLowerCase().endsWith("." + tool.toLowerCase()));
-  if (!actualName) throw new Error("FLAUI_TOOL_NOT_ADVERTISED: " + tool + "; available=" + semanticToolNames.join(", "));
-  const response = await semanticRpc("tools/call", { name: actualName, arguments: args });
-  if (response.error) throw new Error(response.error.message || "FlaUI tool failed");
-  return response.result;
+  if (!response?.ok) throw new Error(response?.error || "WINDOWS_UIA_COMMAND_FAILED");
+  return { content: [{ type: "text", text: JSON.stringify(response.result) }], structuredContent: response.result, isError: false };
 }
 function runDeskDiveCli(args, timeoutMs = 20_000) {
   return new Promise(resolve => {
@@ -155,7 +149,7 @@ async function initialize() {
   mcpReady = true;
 }
 async function callTool(tool, args) {
-  if (tool.startsWith("windows_")) return callSemanticTool(tool, args);
+  if (tool.startsWith("windows_")) return callWindowsAutomation(tool, args);
   if (!mcpReady) await initialize();
   const response = await rpc("tools/call", { name: tool, arguments: args });
   if (response.error) throw new Error(response.error.message || "MCP tool failed");
@@ -241,6 +235,6 @@ async function run() {
     }
   }
 }
-process.on("SIGINT", () => { stopped = true; child?.kill(); semanticChild?.kill(); });
-process.on("SIGTERM", () => { stopped = true; child?.kill(); semanticChild?.kill(); });
+process.on("SIGINT", () => { stopped = true; child?.kill(); uiaChild?.kill(); });
+process.on("SIGTERM", () => { stopped = true; child?.kill(); uiaChild?.kill(); });
 run().catch(error => { console.error(error); process.exit(1); });
