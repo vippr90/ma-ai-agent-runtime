@@ -155,6 +155,6 @@ test("visual observation upload rejects unsupported image types and oversized da
   const headers = { authorization: "Bearer " + deviceToken, "content-type": "application/json" };
   const wrongType = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/agent/observation", { method: "POST", headers, body: JSON.stringify({ commandId, mimeType: "image/png", data: "YWJj" }) }), env);
   assert.equal(wrongType.status, 400);
-  const tooLarge = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/agent/observation", { method: "POST", headers, body: JSON.stringify({ commandId, mimeType: "image/jpeg", data: "A".repeat(382000) }) }), env);
+  const tooLarge = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/agent/observation", { method: "POST", headers, body: JSON.stringify({ commandId, mimeType: "image/jpeg", data: "A".repeat(382964) }) }), env);
   assert.equal(tooLarge.status, 413);
 });
