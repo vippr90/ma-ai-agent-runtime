@@ -89,3 +89,36 @@ test("admin cannot enqueue an unapproved tool name", async () => {
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: "INVALID_COMMAND" });
 });
+
+test("one-time pairing validates and atomically consumes an unexpired pairing window", async () => {
+  const statements = [];
+  const DB = {
+    prepare(sql) {
+      return {
+        bind(...params) {
+          statements.push({ sql, params });
+          return {
+            async first() {
+              if (sql.includes("UPDATE desktop_bridge_pairing_state") && sql.includes("RETURNING id")) return { id: 1 };
+              return null;
+            },
+            async run() { return { meta: { changes: 1 } }; },
+            async all() { return { results: [] }; }
+          };
+        }
+      };
+    }
+  };
+  const env = { DB, MA_DESKTOP_PAIR_TOKEN: "test-pair-token" };
+  const response = await handleDesktopBridge(new Request("https://ma.test/api/desktop-bridge/pair", {
+    method: "POST",
+    headers: { authorization: "Bearer test-pair-token", "content-type": "application/json" },
+    body: JSON.stringify({ name: "test-pc" })
+  }), env);
+  assert.equal(response.status, 201);
+  const data = await response.json();
+  assert.match(data.token, /^ma_desktop_[0-9a-f-]{36}\\.[0-9a-f]{64}$/);
+  const claim = statements.find(x => x.sql.includes("UPDATE desktop_bridge_pairing_state"));
+  assert.ok(claim);
+  assert.match(claim.sql, /expires_at > \\?/);
+});
