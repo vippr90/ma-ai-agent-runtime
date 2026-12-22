@@ -150,7 +150,9 @@ export class MAChatRoom {
         });
       }
     } catch (error) {
-      this.#broadcast({ type: "error", error: "AI_RESPONSE_FAILED", message: String(error?.message || "Provider request failed").slice(0, 180) });
+      if (await this.ctx.storage.get("activeRunId") === runId) {
+        this.#broadcast({ type: "error", error: "AI_RESPONSE_FAILED", message: String(error?.message || "Provider request failed").slice(0, 180) });
+      }
     } finally {
       if (await this.ctx.storage.get("activeRunId") === runId) {
         await this.ctx.storage.delete("activeRunId");
@@ -191,7 +193,8 @@ export class MAChatRoom {
       if (!content || content.length > MAX_MESSAGE_LENGTH) {
         return json({ error: "Message must contain 1–10000 characters" }, 400);
       }
-      if (await this.ctx.storage.get("activeRunId")) return json({ error: "Conversation is already running; stop it before sending another prompt" }, 409);
+      // A new human message supersedes the current exchange. The in-flight
+      // provider call may finish, but its response is discarded by the run ID fence.
       const message = {
         id: crypto.randomUUID(),
         sender: "user",

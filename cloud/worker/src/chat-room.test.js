@@ -62,3 +62,40 @@ test("invalid or oversized messages are rejected", async () => {
   }));
   assert.equal(large.status, 400);
 });
+
+test("a new human message interrupts the active exchange and discards its stale response", async () => {
+  let releaseFirst;
+  let markFirstStarted;
+  const firstStarted = new Promise(resolve => { markFirstStarted = resolve; });
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  let calls = 0;
+  const ai = {
+    run: async (_model, input) => {
+      calls += 1;
+      if (calls === 1) {
+        markFirstStarted();
+        await firstGate;
+        return { response: "STALE RESPONSE" };
+      }
+      return { response: "Fresh response" };
+    }
+  };
+  const { room, ctx, values } = makeRoom(ai);
+  const post = content => room.fetch(new Request("https://room.internal/messages", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content })
+  }));
+  const firstResponse = await post("First topic");
+  assert.equal(firstResponse.status, 202);
+  const firstRun = ctx.pending;
+  await firstStarted;
+  const secondResponse = await post("Interrupt with new topic");
+  assert.equal(secondResponse.status, 202);
+  const secondRun = ctx.pending;
+  await secondRun;
+  releaseFirst();
+  await firstRun;
+  const messages = values.get("messages");
+  assert.equal(messages.some(item => item.content === "STALE RESPONSE"), false);
+  assert.equal(messages.some(item => item.content === "Interrupt with new topic"), true);
+  assert.equal(values.has("activeRunId"), false);
+});

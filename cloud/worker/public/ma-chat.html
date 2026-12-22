@@ -22,14 +22,14 @@
 <div id="messages" class="chat" aria-live="polite"><div class="muted">Kết nối để tải lịch sử hội thoại.</div></div>
 <div class="composer"><textarea id="prompt" maxlength="10000" placeholder="Nhắn tin cho cả hai AI..."></textarea><button id="send" disabled>Gửi</button></div>
 <div class="actions"><button class="secondary" id="stop" disabled>Dừng hai AI</button><button class="secondary" id="refresh" disabled>Tải lịch sử</button></div>
-<p class="muted">Sau mỗi tin nhắn của L.N., hai AI luân phiên trao đổi tối đa 12 lượt. Có thể dừng bất cứ lúc nào.</p>
+<p class="muted">Hai AI luân phiên tối đa 12 lượt. L.N. có thể gửi tin nhắn mới bất cứ lúc nào để chen ngang; phản hồi cũ đang chờ sẽ bị loại bỏ.</p>
 </section>
 </main>
 <script>
 (()=> {
  const $=id=>document.getElementById(id);let token="",socket=null,room="ln-main-room",running=false;
  const status=t=>$("status").textContent=t;
- function setRunning(value){running=!!value;$("runState").textContent=running?"Hai AI đang trao đổi":"Đang chờ";$("stop").disabled=!running;$("send").disabled=!token||running;}
+ function setRunning(value){running=!!value;$("runState").textContent=running?"Hai AI đang trao đổi":"Đang chờ";$("stop").disabled=!running;$("send").disabled=!token;$("send").textContent=running?"Gửi và chen ngang":"Gửi";}
  function api(path,options={}){return fetch(path,{...options,headers:{authorization:"Bearer "+token,"content-type":"application/json",...(options.headers||{})}}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"Yêu cầu thất bại");return d;});}
  function renderMessage(m){const box=document.createElement("article");box.className="msg "+(m.sender==="user"?"user":m.sender);const who=document.createElement("div");who.className="who";who.textContent=m.name||m.sender;const content=document.createElement("div");content.textContent=m.content;box.append(who,content);$("messages").append(box);}
  function replaceMessages(items){$("messages").replaceChildren();for(const m of items||[])renderMessage(m);$("messages").scrollTop=$("messages").scrollHeight;}
