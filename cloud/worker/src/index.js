@@ -569,6 +569,39 @@ async function handleApi(request, env) {
     return json({ tool: checked.tool, result, usage: { dailyCount: quota.request_count, dailyLimit: agent.daily_limit } });
   }
 
+  if (path === "/api/memory/search" && request.method === "GET") {
+    if (!isAdmin && !hasScope(identity, "memory:read")) {
+      await recordAgentViolation(env, identity, path);
+      return json({ error: "Insufficient scope", requiredScope: "memory:read" }, 403);
+    }
+    const rawQuery = (url.searchParams.get("q") || "").trim().slice(0, 200);
+    const terms = [...new Set(rawQuery.toLocaleLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])].slice(0, 8);
+    if (!terms.length) return json({ error: "A search query with at least two letters or digits is required" }, 400);
+    const category = (url.searchParams.get("category") || "").trim().slice(0, 80);
+    const requestedLimit = Number.parseInt(url.searchParams.get("limit") || "10", 10);
+    const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(50, requestedLimit)) : 10;
+    const escapeLike = value => value.replace(/[\\%_]/g, "\\  if (path === "/api/memory" && request.method === "GET") {");
+    const clauses = terms.map(() => "(lower(content) LIKE ? ESCAPE '\\' OR lower(category) LIKE ? ESCAPE '\\')");
+    const sql = "SELECT id, category, content, created_at FROM memory WHERE (" + clauses.join(" OR ") + ")" +
+      (category ? " AND lower(category) = lower(?)" : "") +
+      " ORDER BY created_at DESC LIMIT 100";
+    const bindings = terms.flatMap(term => { const pattern = "%" + escapeLike(term) + "%"; return [pattern, pattern]; });
+    if (category) bindings.push(category);
+    const result = await env.DB.prepare(sql).bind(...bindings).all();
+    const phrase = rawQuery.toLocaleLowerCase();
+    const ranked = (result.results || []).map(item => {
+      const content = String(item.content || "").toLocaleLowerCase();
+      const itemCategory = String(item.category || "").toLocaleLowerCase();
+      const matchedTerms = terms.filter(term => content.includes(term) || itemCategory.includes(term));
+      const score = matchedTerms.length * 3 + (content.includes(phrase) ? 5 : 0) + (itemCategory === phrase ? 2 : 0);
+      return { ...item, relevance: score, matchedTerms };
+    }).filter(item => item.relevance > 0)
+      .sort((a, b) => b.relevance - a.relevance || String(b.created_at).localeCompare(String(a.created_at)))
+      .slice(0, limit);
+    await recordEvent(env, "memory.searched", identity?.agentId || "admin");
+    return json({ query: rawQuery, count: ranked.length, memory: ranked });
+  }
+
   if (path === "/api/memory" && request.method === "GET") {
     if (!isAdmin && !hasScope(identity, "memory:read")) {
       await recordAgentViolation(env, identity, path);
