@@ -154,15 +154,15 @@ export class MAChatRoom {
         const providerFailures = Array.isArray(error?.failures)
           ? error.failures.map(item => {
               const detail = String(item?.error || "Provider request failed")
-                .replace(/[\\u0000-\\u001f\\u007f]/g, " ")
-                .replace(/Bearer\\s+\\S+/gi, "Bearer [redacted]")
+                .replace(/[\u0000-\u001f\u007f]/g, " ")
+                .replace(/Bearer\s+\\S+/gi, "Bearer [redacted]")
                 .slice(0, 220);
               return String(item?.provider || "provider") + ": " + detail;
             })
           : [];
         const detail = providerFailures.length
           ? providerFailures.join(" | ")
-          : String(error?.message || "Provider request failed").replace(/[\\u0000-\\u001f\\u007f]/g, " ").slice(0, 300);
+          : String(error?.message || "Provider request failed").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300);
         this.#broadcast({ type: "error", error: "AI_RESPONSE_FAILED", message: detail });
       }
     } finally {
