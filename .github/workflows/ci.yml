@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'feat/deskdive-cloud-bridge', 'feat/ma-multi-ai-chat-room', 'fix/ma-chat-live-interrupt']
+    branches: [main, 'feat/deskdive-cloud-bridge', 'feat/ma-multi-ai-chat-room', 'fix/ma-chat-live-interrupt', 'fix/ma-chat-route-worker-first']
   pull_request:
     branches: [main]
 
