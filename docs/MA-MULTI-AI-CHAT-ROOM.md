@@ -12,7 +12,7 @@ Open `/multi-ai-chat` on the MA Cloud Workspace host. Authenticate with the exis
 - **AI B — Challenger:** reviews the previous AI response, tests assumptions, and adds a distinct view.
 - **L.N. — Human:** can post at any time after the current bounded exchange finishes, or stop the active exchange.
 
-Each user message starts one alternating exchange of at most 12 AI responses (six per model). A user message is rejected while an exchange is active; the Stop control clears the active run marker so the next message can be sent. The in-flight model request may finish before the stop is observed, but no later turn is started.
+Each user message starts one alternating exchange of at most 12 AI responses (six per model). A new user message can interrupt an active exchange at any time. It supersedes the active run ID; an in-flight model request may finish, but its stale response is discarded and no later turn from the superseded exchange is started. The Stop control remains available as an explicit stop.
 
 ## Runtime
 
