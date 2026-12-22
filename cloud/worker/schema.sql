@@ -57,6 +57,20 @@ CREATE TABLE IF NOT EXISTS memory (
 CREATE INDEX IF NOT EXISTS idx_memory_created_at ON memory(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_memory_category ON memory(category);
 
+CREATE TABLE IF NOT EXISTS memory_associations (
+  memory_id TEXT NOT NULL REFERENCES memory(id) ON DELETE CASCADE,
+  related_memory_id TEXT NOT NULL REFERENCES memory(id) ON DELETE CASCADE,
+  score REAL NOT NULL CHECK (score >= 0 AND score <= 1),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (memory_id, related_memory_id),
+  CHECK (memory_id <> related_memory_id)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_associations_related
+  ON memory_associations(related_memory_id, score DESC);
+CREATE INDEX IF NOT EXISTS idx_memory_associations_score
+  ON memory_associations(memory_id, score DESC);
+
+
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
   event_type TEXT NOT NULL,
