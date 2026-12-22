@@ -5,7 +5,7 @@ async function registerAgent(env, name = "test-agent", role = "worker", dailyLim
 }
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { buildMemoryContext } from "../cloud/worker/src/index.js";
+import worker, { buildMemoryContext, rankMemoryAssociations } from "../cloud/worker/src/index.js";
 
 function fakeDb() {
   const writes = [], credentials = [], agents = [], securityEvents = [], usage = new Map(), memory = [];
@@ -108,6 +108,25 @@ test("Context injection retrieves bounded relevant memory only for memory:read r
   assert.equal(await buildMemoryContext(env, "worker", "MA Core memory"), "");
   assert.equal(await buildMemoryContext(env, "unknown", "MA Core memory"), "");
   assert.equal(await buildMemoryContext(env, "analyst", "  "), "");
+});
+
+test("Memory association ranks related records and excludes weak matches", () => {
+  const ranked = rankMemoryAssociations(
+    "MA Core digital-lifeform memory retrieval and persistent agent context",
+    "project",
+    [
+      { id: "a", category: "project", content: "MA Core agent context uses persistent memory retrieval" },
+      { id: "b", category: "notes", content: "MA Core agent context uses persistent memory retrieval" },
+      { id: "c", category: "finance", content: "Quarterly budget and expense forecast" }
+    ],
+    5
+  );
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].id, "a");
+  assert.ok(ranked[0].score > ranked[1].score);
+  assert.ok(ranked[0].sharedTerms.length >= 2);
+  assert.equal(rankMemoryAssociations("one two", "general", [{ id: "x", content: "unrelated words" }]).length, 0);
+  assert.equal(rankMemoryAssociations("MA Core memory", "project", [{ id: "x", content: "MA Core memory" }], 50).length <= 10, true);
 });
 
 test("MA-MIN provider registry never exposes credentials", async () => {
