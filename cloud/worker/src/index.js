@@ -167,6 +167,24 @@ export async function buildMemoryContext(env, role, query) {
   }
 }
 
+export function rankMemoryAssociations(content, category, candidates, limit = 5) {
+  const stopWords = new Set(["the","and","for","with","that","this","from","have","has","are","was","were","you","your","into","about","cua","va","la","mot","nhung","cac","cho","cua","duoc","trong","khi","nay","do","co","la"]);
+  const tokenize = value => new Set((String(value || "").toLocaleLowerCase().normalize("NFKC").match(/[\p{L}\p{N}]{3,}/gu) || []).filter(token => !stopWords.has(token)));
+  const sourceTokens = tokenize(content);
+  if (sourceTokens.size < 2 || !Array.isArray(candidates)) return [];
+  return candidates.map(candidate => {
+    const tokens = tokenize(candidate.content);
+    let intersection = 0;
+    for (const token of sourceTokens) if (tokens.has(token)) intersection++;
+    const union = sourceTokens.size + tokens.size - intersection;
+    const lexical = union ? intersection / union : 0;
+    const categoryBonus = category && candidate.category && String(category).toLocaleLowerCase() === String(candidate.category).toLocaleLowerCase() ? 0.08 : 0;
+    return { id: candidate.id, score: Math.min(1, lexical + categoryBonus), sharedTerms: [...sourceTokens].filter(token => tokens.has(token)).slice(0, 8) };
+  }).filter(item => item.id && item.sharedTerms.length >= 2 && item.score >= 0.18)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Math.max(1, Math.min(10, limit)));
+}
+
 async function executeTask(env, taskId) {
   const timestamp = now();
   const leaseToken = crypto.randomUUID();
@@ -635,6 +653,21 @@ async function handleApi(request, env) {
     return json({ query: rawQuery, count: ranked.length, memory: ranked });
   }
 
+  if (path === "/api/memory/associations" && request.method === "GET") {
+    if (!isAdmin && !hasScope(identity, "memory:read")) {
+      await recordAgentViolation(env, identity, path);
+      return json({ error: "Insufficient scope", requiredScope: "memory:read" }, 403);
+    }
+    const memoryId = (url.searchParams.get("id") || "").trim().slice(0, 80);
+    if (!memoryId) return json({ error: "A memory id is required" }, 400);
+    const result = await env.DB.prepare(
+      "SELECT m.id, m.category, m.content, m.created_at, a.score FROM memory_associations a " +
+      "JOIN memory m ON m.id = CASE WHEN a.memory_id = ? THEN a.related_memory_id ELSE a.memory_id END " +
+      "WHERE a.memory_id = ? OR a.related_memory_id = ? ORDER BY a.score DESC, m.created_at DESC LIMIT 20"
+    ).bind(memoryId, memoryId, memoryId).all();
+    return json({ memoryId, count: (result.results || []).length, associations: result.results || [] });
+  }
+
   if (path === "/api/memory" && request.method === "GET") {
     if (!isAdmin && !hasScope(identity, "memory:read")) {
       await recordAgentViolation(env, identity, path);
@@ -656,6 +689,16 @@ async function handleApi(request, env) {
     const memoryId = id(), timestamp = now();
     await env.DB.prepare("INSERT INTO memory (id, category, content, created_at) VALUES (?, ?, ?, ?)")
       .bind(memoryId, category || "general", content, timestamp).run();
+    try {
+      const existing = await env.DB.prepare("SELECT id, category, content FROM memory WHERE id != ? ORDER BY created_at DESC LIMIT 100").bind(memoryId).all();
+      const associations = rankMemoryAssociations(content, category || "general", existing.results || [], 5);
+      for (const association of associations) {
+        await env.DB.prepare("INSERT OR IGNORE INTO memory_associations (memory_id, related_memory_id, score, created_at) VALUES (?, ?, ?, ?)")
+          .bind(memoryId, association.id, association.score, timestamp).run();
+      }
+    } catch {
+      // Association indexing is best-effort; saving the primary memory must still succeed.
+    }
     await recordEvent(env, "memory.saved", memoryId);
     return json({ memory: { id: memoryId, category: category || "general", content, created_at: timestamp } }, 201);
   }
