@@ -169,7 +169,7 @@ test("Agent Registry creates role-bound identities and Credential Manager issues
   const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
   const agent = await registerAgent(env, "research-agent", "researcher");
   assert.equal(agent.dailyLimit, 60);
-  assert.deepEqual(agent.scopes, ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run"]);
+  assert.deepEqual(agent.scopes, ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"]);
   const response = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id, scopes: ["ai:consult"], expiresInDays: 7 }), env);
   const body = await response.json();
   assert.equal(response.status, 201);
@@ -178,6 +178,41 @@ test("Agent Registry creates role-bound identities and Credential Manager issues
   assert.equal(db.credentials[0].agent_id, agent.id);
   assert.notEqual(db.credentials[0].token_hash, body.token);
   assert.equal(JSON.stringify(db.credentials).includes(body.token), false);
+});
+
+test("Memory endpoints enforce role-bound read and write scopes", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  const createAgentToken = async (name, role) => {
+    const agent = await registerAgent(env, name, role);
+    const response = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id }), env);
+    assert.equal(response.status, 201);
+    return (await response.json()).token;
+  };
+  const agentCall = (token, path, method = "GET", body) => new Request("https://ma.example" + path, {
+    method,
+    headers: { authorization: "Bearer " + token, ...(body ? { "content-type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+
+  const workerToken = await createAgentToken("memory-isolated-worker", "worker");
+  assert.equal((await worker.fetch(agentCall(workerToken, "/api/memory"), env)).status, 403);
+  assert.equal((await worker.fetch(agentCall(workerToken, "/api/memory", "POST", { content: "private" }), env)).status, 403);
+
+  const analyst = await registerAgent(env, "memory-reader", "analyst");
+  assert.equal(analyst.scopes.includes("memory:read"), true);
+  const analystCredential = await worker.fetch(request("/api/credentials", "POST", { agentId: analyst.id, scopes: ["memory:read"] }), env);
+  assert.equal(analystCredential.status, 201);
+  const analystToken = (await analystCredential.json()).token;
+  const analystRead = await worker.fetch(agentCall(analystToken, "/api/memory"), env);
+  assert.equal(analystRead.status, 200, JSON.stringify(await analystRead.json()));
+  assert.equal((await worker.fetch(agentCall(analystToken, "/api/memory", "POST", { content: "not allowed" }), env)).status, 403);
+
+  const researcherToken = await createAgentToken("memory-writer", "researcher");
+  assert.equal((await worker.fetch(agentCall(researcherToken, "/api/memory"), env)).status, 200);
+  const saved = await worker.fetch(agentCall(researcherToken, "/api/memory", "POST", { content: "verified research note", category: "research" }), env);
+  assert.equal(saved.status, 201);
+  assert.equal(db.writes.some(write => write.sql.includes("INSERT INTO memory")), true);
+  assert.equal(db.securityEvents.length, 3);
 });
 
 test("Agent credential is restricted to granted scopes and cannot access admin routes", async () => {
