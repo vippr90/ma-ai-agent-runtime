@@ -17,3 +17,11 @@ binding = "AI"
 
 [triggers]
 crons = ["* * * * *"]
+
+[[durable_objects.bindings]]
+name = "MA_CHAT_ROOMS"
+class_name = "MAChatRoom"
+
+[[migrations]]
+tag = "ma-chat-room-v1"
+new_sqlite_classes = ["MAChatRoom"]
