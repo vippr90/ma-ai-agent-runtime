@@ -6,6 +6,7 @@ import { getBuiltinSkillManifest, listSkillsForRole, validateSkillRun } from "..
 import { hashSkillManifest, validateSkillManifest, validateSkillTransition } from "../../../src/skill-governance.js";
 import { handleDesktopBridge } from "./desktop-bridge.js";
 import { handleChatRoom } from "./chat-room.js";
+export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
