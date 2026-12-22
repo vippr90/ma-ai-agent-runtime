@@ -104,7 +104,7 @@ test("Context injection retrieves bounded relevant memory only for memory:read r
   assert.match(context, /MA Core/);
   assert.doesNotMatch(context, /Unrelated cloud networking/);
   assert.ok(context.length <= 2500);
-  assert.equal((context.match(/\\[[1-3]\\]/g) || []).length <= 3, true);
+  assert.equal((context.match(/\[[1-3]\]/g) || []).length <= 3, true);
   assert.equal(await buildMemoryContext(env, "worker", "MA Core memory"), "");
   assert.equal(await buildMemoryContext(env, "unknown", "MA Core memory"), "");
   assert.equal(await buildMemoryContext(env, "analyst", "  "), "");
