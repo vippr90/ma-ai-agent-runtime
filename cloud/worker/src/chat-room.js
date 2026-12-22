@@ -150,7 +150,9 @@ export class MAChatRoom {
         });
       }
     } catch (error) {
-      this.#broadcast({ type: "error", error: "AI_RESPONSE_FAILED", message: String(error?.message || "Provider request failed").slice(0, 180) });
+      if (await this.ctx.storage.get("activeRunId") === runId) {
+        this.#broadcast({ type: "error", error: "AI_RESPONSE_FAILED", message: String(error?.message || "Provider request failed").slice(0, 180) });
+      }
     } finally {
       if (await this.ctx.storage.get("activeRunId") === runId) {
         await this.ctx.storage.delete("activeRunId");
