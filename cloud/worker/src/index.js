@@ -31,11 +31,11 @@ const PROVIDER_CATALOG = Object.freeze({
   gemini:     { type: "gemini", baseUrl: "https://generativelanguage.googleapis.com", key: "GEMINI_API_KEY" }
 });
 const SAFE_ERROR = "Provider request failed";
-const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke", "skills:run"]);
+const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"]);
 const AGENT_ROLES = Object.freeze({
-  supervisor: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run"],
-  researcher: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run"],
-  analyst: ["ai:consult", "tools:invoke", "skills:run"],
+  supervisor: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"],
+  researcher: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"],
+  analyst: ["ai:consult", "tools:invoke", "skills:run", "memory:read"],
   worker: ["ai:consult", "tools:invoke", "skills:run"]
 });
 const ROLE_DEFAULT_LIMITS = Object.freeze({ supervisor: 100, researcher: 60, analyst: 40, worker: 20 });
@@ -626,10 +626,18 @@ async function handleApi(request, env) {
     return json(result, result.status === "completed" ? 200 : 502);
   }
   if (path === "/api/memory" && request.method === "GET") {
+    if (!isAdmin && !hasScope(identity, "memory:read")) {
+      await recordAgentViolation(env, identity, path);
+      return json({ error: "Insufficient scope", requiredScope: "memory:read" }, 403);
+    }
     const result = await env.DB.prepare("SELECT id, category, content, created_at FROM memory ORDER BY created_at DESC LIMIT 100").all();
     return json({ memory: result.results || [] });
   }
   if (path === "/api/memory" && request.method === "POST") {
+    if (!isAdmin && !hasScope(identity, "memory:write")) {
+      await recordAgentViolation(env, identity, path);
+      return json({ error: "Insufficient scope", requiredScope: "memory:write" }, 403);
+    }
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
     const content = typeof body.content === "string" ? body.content.trim().slice(0, 10000) : "";
