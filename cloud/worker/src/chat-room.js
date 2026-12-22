@@ -191,7 +191,8 @@ export class MAChatRoom {
       if (!content || content.length > MAX_MESSAGE_LENGTH) {
         return json({ error: "Message must contain 1–10000 characters" }, 400);
       }
-      if (await this.ctx.storage.get("activeRunId")) return json({ error: "Conversation is already running; stop it before sending another prompt" }, 409);
+      // A new human message supersedes the current exchange. The in-flight
+      // provider call may finish, but its response is discarded by the run ID fence.
       const message = {
         id: crypto.randomUUID(),
         sender: "user",
