@@ -24,6 +24,7 @@ jobs:
       - name: Check desktop bridge JavaScript syntax
         run: |
           node --check cloud/worker/src/desktop-bridge.js
+          node --check cloud/worker/src/chat-room.js
           node --check cloud/worker/src/index.js
           node --check tools/deskdive/ma-desktop-bridge.mjs
 
