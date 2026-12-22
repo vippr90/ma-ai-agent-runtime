@@ -8,14 +8,14 @@ import assert from "node:assert/strict";
 import worker from "../cloud/worker/src/index.js";
 
 function fakeDb() {
-  const writes = [], credentials = [], agents = [], securityEvents = [], usage = new Map();
+  const writes = [], credentials = [], agents = [], securityEvents = [], usage = new Map(), memory = [];
   const skillRegistry = [
     { id: "memory.recall", version: "1.0.0", manifest_hash: "ce36f5366c99ca154a5190cf39b3552a6dc009d21157272c03368da4e22780d5", status: "approved" },
     { id: "system.clock-check", version: "1.0.0", manifest_hash: "e9e43298d5048ac31278f836f13873d3c64d1990a6afceed137a9229669b403a", status: "approved" },
     { id: "context.snapshot", version: "1.0.0", manifest_hash: "1712e5d134dc215f25be6eb05fc7e077ea2056fa2860ab4f18be868a42f851d7", status: "approved" }
   ];
   return {
-    writes, credentials, agents, securityEvents, usage, skillRegistry,
+    writes, credentials, agents, securityEvents, usage, skillRegistry, memory,
     prepare(sql) {
       let values = [];
       return {
@@ -27,6 +27,7 @@ function fakeDb() {
             const row = skillRegistry.find(item => item.id === values[4] && item.version === values[5]);
             if (row) { row.status = values[0]; row.reviewed_by = values[1]; row.review_reason = values[2]; row.reviewed_at = values[3]; }
           }
+          if (sql.includes("INSERT INTO memory")) memory.push({ id: values[0], category: values[1], content: values[2], created_at: values[3] });
           if (sql.includes("INSERT INTO agents")) agents.push({ id: values[0], name: values[1], role: values[2], status: "active", daily_limit: values[3], created_at: values[4], updated_at: values[5], suspension_reason: null });
           if (sql.includes("INSERT INTO agent_credentials")) credentials.push({ id: values[0], agent_id: values[1], name: values[2], token_hash: values[3], scopes_json: values[4], created_at: values[5], expires_at: values[6], last_used_at: null, revoked_at: null });
           if (sql.includes("UPDATE agent_credentials SET revoked_at")) {
@@ -72,6 +73,7 @@ function fakeDb() {
           return null;
         },
         async all() {
+          if (sql.includes("FROM memory")) return { results: memory.filter(item => { const terms = values.filter(value => typeof value === "string" && value.startsWith("%")).map(value => value.slice(1,-1).toLowerCase()); return !terms.length || terms.some(term => item.content.toLowerCase().includes(term) || item.category.toLowerCase().includes(term)); }) };
           if (sql.includes("FROM skill_registry")) return { results: skillRegistry };
           if (sql.includes("FROM agent_credentials")) return { results: credentials.map(({ token_hash, ...item }) => item) };
           if (sql.includes("FROM agents")) return { results: agents };
@@ -178,6 +180,36 @@ test("Agent Registry creates role-bound identities and Credential Manager issues
   assert.equal(db.credentials[0].agent_id, agent.id);
   assert.notEqual(db.credentials[0].token_hash, body.token);
   assert.equal(JSON.stringify(db.credentials).includes(body.token), false);
+});
+
+test("Memory search ranks relevant records and enforces read scope", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  for (const [category, content] of [
+    ["project", "MA Core persistent memory and long-term recall"],
+    ["research", "Cloud architecture and durable task orchestration"],
+    ["project", "Memory retrieval should prioritize relevant Core context"]
+  ]) {
+    const saved = await worker.fetch(request("/api/memory", "POST", { category, content }), env);
+    assert.equal(saved.status, 201);
+  }
+  const search = await worker.fetch(request("/api/memory/search?q=MA%20Core%20memory&limit=2"), env);
+  const body = await search.json();
+  assert.equal(search.status, 200);
+  assert.equal(body.count, 2);
+  assert.equal(body.memory[0].relevance >= body.memory[1].relevance, true);
+  assert.equal(body.memory[0].content.includes("MA Core"), true);
+  assert.equal((await worker.fetch(request("/api/memory/search?q=%20%20"), env)).status, 400);
+
+  const agent = await registerAgent(env, "memory-search-reader", "analyst");
+  const issued = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id, scopes: ["memory:read"] }), env);
+  const token = (await issued.json()).token;
+  const denied = await worker.fetch(new Request("https://ma.example/api/memory/search?q=Core", { headers: { authorization: "Bearer " + token } }), env);
+  assert.equal(denied.status, 200);
+  const workerAgent = await registerAgent(env, "memory-search-denied", "worker");
+  const workerCredential = await worker.fetch(request("/api/credentials", "POST", { agentId: workerAgent.id }), env);
+  const workerToken = (await workerCredential.json()).token;
+  const forbidden = await worker.fetch(new Request("https://ma.example/api/memory/search?q=Core", { headers: { authorization: "Bearer " + workerToken } }), env);
+  assert.equal(forbidden.status, 403);
 });
 
 test("Memory endpoints enforce role-bound read and write scopes", async () => {
