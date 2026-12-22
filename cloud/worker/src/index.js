@@ -569,6 +569,31 @@ async function handleApi(request, env) {
     return json({ tool: checked.tool, result, usage: { dailyCount: quota.request_count, dailyLimit: agent.daily_limit } });
   }
 
+  if (path === "/api/memory" && request.method === "GET") {
+    if (!isAdmin && !hasScope(identity, "memory:read")) {
+      await recordAgentViolation(env, identity, path);
+      return json({ error: "Insufficient scope", requiredScope: "memory:read" }, 403);
+    }
+    const result = await env.DB.prepare("SELECT id, category, content, created_at FROM memory ORDER BY created_at DESC LIMIT 100").all();
+    return json({ memory: result.results || [] });
+  }
+  if (path === "/api/memory" && request.method === "POST") {
+    if (!isAdmin && !hasScope(identity, "memory:write")) {
+      await recordAgentViolation(env, identity, path);
+      return json({ error: "Insufficient scope", requiredScope: "memory:write" }, 403);
+    }
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const content = typeof body.content === "string" ? body.content.trim().slice(0, 10000) : "";
+    const category = typeof body.category === "string" ? body.category.trim().slice(0, 80) : "general";
+    if (!content) return json({ error: "Memory content is required" }, 400);
+    const memoryId = id(), timestamp = now();
+    await env.DB.prepare("INSERT INTO memory (id, category, content, created_at) VALUES (?, ?, ?, ?)")
+      .bind(memoryId, category || "general", content, timestamp).run();
+    await recordEvent(env, "memory.saved", memoryId);
+    return json({ memory: { id: memoryId, category: category || "general", content, created_at: timestamp } }, 201);
+  }
+
   if (!isAdmin) { await recordAgentViolation(env, identity, path); return json({ error: "Insufficient scope" }, 403); }
 
   if (path.startsWith("/api/ai/runs/") && request.method === "GET") {
@@ -624,30 +649,6 @@ async function handleApi(request, env) {
     const result = await executeTask(env, taskMatch[1]);
     if (!result.claimed) return json({ error: "Task is not queued or has already been claimed" }, 409);
     return json(result, result.status === "completed" ? 200 : 502);
-  }
-  if (path === "/api/memory" && request.method === "GET") {
-    if (!isAdmin && !hasScope(identity, "memory:read")) {
-      await recordAgentViolation(env, identity, path);
-      return json({ error: "Insufficient scope", requiredScope: "memory:read" }, 403);
-    }
-    const result = await env.DB.prepare("SELECT id, category, content, created_at FROM memory ORDER BY created_at DESC LIMIT 100").all();
-    return json({ memory: result.results || [] });
-  }
-  if (path === "/api/memory" && request.method === "POST") {
-    if (!isAdmin && !hasScope(identity, "memory:write")) {
-      await recordAgentViolation(env, identity, path);
-      return json({ error: "Insufficient scope", requiredScope: "memory:write" }, 403);
-    }
-    let body;
-    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
-    const content = typeof body.content === "string" ? body.content.trim().slice(0, 10000) : "";
-    const category = typeof body.category === "string" ? body.category.trim().slice(0, 80) : "general";
-    if (!content) return json({ error: "Memory content is required" }, 400);
-    const memoryId = id(), timestamp = now();
-    await env.DB.prepare("INSERT INTO memory (id, category, content, created_at) VALUES (?, ?, ?, ?)")
-      .bind(memoryId, category || "general", content, timestamp).run();
-    await recordEvent(env, "memory.saved", memoryId);
-    return json({ memory: { id: memoryId, category: category || "general", content, created_at: timestamp } }, 201);
   }
   return json({ error: "Not found" }, 404);
 }
