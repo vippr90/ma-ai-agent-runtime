@@ -198,8 +198,13 @@ test("Memory endpoints enforce role-bound read and write scopes", async () => {
   assert.equal((await worker.fetch(agentCall(workerToken, "/api/memory"), env)).status, 403);
   assert.equal((await worker.fetch(agentCall(workerToken, "/api/memory", "POST", { content: "private" }), env)).status, 403);
 
-  const analystToken = await createAgentToken("memory-reader", "analyst");
-  assert.equal((await worker.fetch(agentCall(analystToken, "/api/memory"), env)).status, 200);
+  const analyst = await registerAgent(env, "memory-reader", "analyst");
+  assert.equal(analyst.scopes.includes("memory:read"), true);
+  const analystCredential = await worker.fetch(request("/api/credentials", "POST", { agentId: analyst.id, scopes: ["memory:read"] }), env);
+  assert.equal(analystCredential.status, 201);
+  const analystToken = (await analystCredential.json()).token;
+  const analystRead = await worker.fetch(agentCall(analystToken, "/api/memory"), env);
+  assert.equal(analystRead.status, 200, JSON.stringify(await analystRead.json()));
   assert.equal((await worker.fetch(agentCall(analystToken, "/api/memory", "POST", { content: "not allowed" }), env)).status, 403);
 
   const researcherToken = await createAgentToken("memory-writer", "researcher");
