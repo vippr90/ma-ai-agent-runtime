@@ -5,7 +5,7 @@ async function registerAgent(env, name = "test-agent", role = "worker", dailyLim
 }
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../cloud/worker/src/index.js";
+import worker, { buildMemoryContext } from "../cloud/worker/src/index.js";
 
 function fakeDb() {
   const writes = [], credentials = [], agents = [], securityEvents = [], usage = new Map(), memory = [];
@@ -90,6 +90,25 @@ function request(path, method = "GET", body, token = "admin-token") {
     ...(body ? { body: JSON.stringify(body) } : {})
   });
 }
+
+test("Context injection retrieves bounded relevant memory only for memory:read roles", async () => {
+  const db = fakeDb();
+  db.memory.push(
+    { id: "m1", category: "project", content: "MA Core digital-lifeform uses persistent long-term memory.", created_at: "2026-12-22T10:00:00.000Z" },
+    { id: "m2", category: "research", content: "Unrelated cloud networking notes.", created_at: "2026-12-22T11:00:00.000Z" },
+    { id: "m3", category: "project", content: "MA Core memory retrieval must remain bounded.", created_at: "2026-12-22T12:00:00.000Z" }
+  );
+  const env = { DB: db };
+  const context = await buildMemoryContext(env, "analyst", "MA Core memory");
+  assert.match(context, /Relevant long-term memory/);
+  assert.match(context, /MA Core/);
+  assert.doesNotMatch(context, /Unrelated cloud networking/);
+  assert.ok(context.length <= 2500);
+  assert.equal((context.match(/\\[[1-3]\\]/g) || []).length <= 3, true);
+  assert.equal(await buildMemoryContext(env, "worker", "MA Core memory"), "");
+  assert.equal(await buildMemoryContext(env, "unknown", "MA Core memory"), "");
+  assert.equal(await buildMemoryContext(env, "analyst", "  "), "");
+});
 
 test("MA-MIN provider registry never exposes credentials", async () => {
   const env = { MA_ADMIN_TOKEN: "admin-token", MA_MIN_PROVIDER_CONFIG: JSON.stringify([{ id: "openai", model: "gpt-test" }]), OPENAI_API_KEY: "must-not-leak", DB: fakeDb() };
