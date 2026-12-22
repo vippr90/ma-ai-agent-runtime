@@ -56,13 +56,15 @@ test("step limit is enforced before execution", async () => {
   await assert.rejects(() => runtime.run({ taskId: "t-4", steps: [{ tool: "add" }, { tool: "add" }] }), StepLimitError);
 });
 
-test("tool failures are captured as failed task results", async () => {
+test("tool execution errors are treated as uncertain side effects", async () => {
   const tools = new ToolRegistry();
   tools.register({ name: "explode", execute: () => { throw new Error("boom"); } });
   const runtime = new AgentRuntime({ tools, policy: new PolicyEngine({ mode: "open" }) });
   const result = await runtime.run({ taskId: "t-5", steps: [{ tool: "explode" }] });
-  assert.equal(result.status, "failed");
+  assert.equal(result.status, "interrupted");
+  assert.equal(result.recovery, "manual_reconciliation_required");
   assert.equal(result.error.message, "boom");
+  assert.ok(result.audit.some(event => event.type === "task.interrupted"));
 });
 
 test("duplicate tool names are rejected", () => {
@@ -73,7 +75,7 @@ test("duplicate tool names are rejected", () => {
 test("pending task can be cancelled and cannot later be resumed", async () => {
   const runtime = new AgentRuntime({ tools: makeTools(), policy: new PolicyEngine({ mode: "confirm" }) });
   await runtime.run({ taskId: "t-cancel", steps: [{ tool: "add" }] });
-  assert.equal(runtime.cancel("t-cancel"), true);
-  assert.equal(runtime.cancel("t-cancel"), false);
+  assert.equal(await runtime.cancel("t-cancel"), true);
+  assert.equal(await runtime.cancel("t-cancel"), false);
   await assert.rejects(() => runtime.resume("t-cancel", { taskId: "t-cancel", toolName: "add", approved: true }), /No task is awaiting approval/);
 });

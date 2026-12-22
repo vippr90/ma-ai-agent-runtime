@@ -4,3 +4,4 @@ export { PolicyEngine } from "./policy-engine.js";
 export { AIProviderClient } from "./provider-client.js";
 export { MultiIntelligenceNetwork } from "./multi-intelligence.js";
 export { MAError, PolicyDeniedError, ToolNotFoundError, StepLimitError } from "./errors.js";
+export { JsonFileTaskStore } from "./task-store.js";

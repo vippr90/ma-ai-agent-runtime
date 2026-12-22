@@ -31,7 +31,7 @@ MA-AI Agent Runtime is that boundary. It does not call an LLM itself. Connect an
 ## Quick start
 
 ```js
-import { AgentRuntime, ToolRegistry, PolicyEngine } from "./src/index.js";
+import { AgentRuntime, ToolRegistry, PolicyEngine, JsonFileTaskStore } from "./src/index.js";
 
 const tools = new ToolRegistry();
 tools.register({
@@ -43,7 +43,8 @@ tools.register({
 const runtime = new AgentRuntime({
   tools,
   policy: new PolicyEngine({ mode: "open" }),
-  maxSteps: 5
+  maxSteps: 5,
+  store: new JsonFileTaskStore("./var/tasks")
 });
 
 const result = await runtime.run({
@@ -95,7 +96,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 **This MVP is not a sandbox.** Registered tool implementations run with the permissions of the host process. Do not register arbitrary shell, filesystem, network, payment, or account-management tools without least-privilege isolation, input validation, timeouts, and external authorization.
 
-Pending task state and the audit trail are in-memory, not persistent or tamper-proof. A process restart loses pending tasks. Production deployments should add durable append-only storage, authenticated approval channels, schema validation, cancellation persistence, per-tool timeouts, and process isolation.
+Without a configured store, pending task state and audit records remain in memory. With `JsonFileTaskStore`, snapshots survive process restarts. The adapter is for a single runtime process on a local filesystem; it is not a multi-process database, encrypted store, or tamper-proof audit log. Production deployments still need authenticated approval channels, schema validation, per-tool timeouts, process isolation, and backups.
 
 ## Roadmap
 
@@ -107,7 +108,9 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 - [x] Built-in Node.js test suite
 - [ ] JSON Schema validation
 - [ ] Per-tool timeout and cancellation signals
-- [ ] Persistent audit and pending-task adapters
+- [x] Atomic JSON task-state persistence adapter
+- [x] Restart recovery for pending approvals
+- [x] Conservative crash handling for uncertain in-flight tool calls
 - [ ] Provider adapters (OpenAI-compatible and local models)
 - [ ] MA-PhoneBridge integration
 - [ ] Signed policy bundles
