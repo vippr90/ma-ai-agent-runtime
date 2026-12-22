@@ -105,7 +105,6 @@ export class MAChatRoom {
   }
 
   async #runConversation(runId) {
-    const network = this.#network();
     const roles = [
       {
         provider: "ai-a",
@@ -122,6 +121,7 @@ export class MAChatRoom {
     ];
 
     try {
+      const network = this.#network();
       for (let turn = 0; turn < MAX_AI_TURNS; turn++) {
         if (await this.ctx.storage.get("activeRunId") !== runId) break;
         const role = roles[turn % 2];
@@ -151,7 +151,19 @@ export class MAChatRoom {
       }
     } catch (error) {
       if (await this.ctx.storage.get("activeRunId") === runId) {
-        this.#broadcast({ type: "error", error: "AI_RESPONSE_FAILED", message: String(error?.message || "Provider request failed").slice(0, 180) });
+        const providerFailures = Array.isArray(error?.failures)
+          ? error.failures.map(item => {
+              const detail = String(item?.error || "Provider request failed")
+                .replace(/[\u0000-\u001f\u007f]/g, " ")
+                .replace(/Bearer\s+\\S+/gi, "Bearer [redacted]")
+                .slice(0, 220);
+              return String(item?.provider || "provider") + ": " + detail;
+            })
+          : [];
+        const detail = providerFailures.length
+          ? providerFailures.join(" | ")
+          : String(error?.message || "Provider request failed").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 300);
+        this.#broadcast({ type: "error", error: "AI_RESPONSE_FAILED", message: detail });
       }
     } finally {
       if (await this.ctx.storage.get("activeRunId") === runId) {
