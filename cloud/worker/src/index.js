@@ -580,7 +580,7 @@ async function handleApi(request, env) {
     const category = (url.searchParams.get("category") || "").trim().slice(0, 80);
     const requestedLimit = Number.parseInt(url.searchParams.get("limit") || "10", 10);
     const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(50, requestedLimit)) : 10;
-    const escapeLike = value => value.replace(/[\\%_]/g, "\\  if (path === "/api/memory" && request.method === "GET") {");
+    const escapeLike = value => value.replace(/[\\%_]/g, char => "\\" + char);
     const clauses = terms.map(() => "(lower(content) LIKE ? ESCAPE '\\' OR lower(category) LIKE ? ESCAPE '\\')");
     const sql = "SELECT id, category, content, created_at FROM memory WHERE (" + clauses.join(" OR ") + ")" +
       (category ? " AND lower(category) = lower(?)" : "") +
