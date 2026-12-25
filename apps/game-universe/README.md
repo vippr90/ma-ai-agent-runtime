@@ -5,7 +5,7 @@ Vietnamese-first gaming knowledge portal. Mobile is the primary platform; PC and
 ## Current deployment (0.3.0)
 - Cloudflare Worker: `ma-game-universe`
 - Dedicated D1 database: `ma-game-universe-db`, isolated from MA Core databases
-- Responsive homepage, game directory, search and platform/category filters
+- Responsive homepage, game directory, visible character index, guide library, search and platform/category filters
 - Seed data: 8 game profiles, 7 character profiles, 6 evergreen articles and 3 game-specific starter guides
 - Official publisher/developer source registry; news items are only displayed after editorial verification
 - Read APIs:
