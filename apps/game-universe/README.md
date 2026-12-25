@@ -2,27 +2,28 @@
 
 Vietnamese-first gaming knowledge portal. Mobile is the primary platform; PC and Console are supported.
 
-## Current deployment (0.2.0)
+## Current deployment (0.3.0)
 - Cloudflare Worker: `ma-game-universe`
-- D1 database: `ma-game-universe-db` (dedicated; isolated from MA Core databases)
-- Responsive mobile-first homepage
-- Game directory with platform filters and official website links
-- Knowledge library with category filters, search and article reader
-- JSON APIs:
+- Dedicated D1 database: `ma-game-universe-db`, isolated from MA Core databases
+- Responsive homepage, game directory, search and platform/category filters
+- Seed data: 8 game profiles, 7 character profiles, 6 evergreen articles and 3 game-specific starter guides
+- Official publisher/developer source registry; news items are only displayed after editorial verification
+- Read APIs:
   - `GET /api/health`
   - `GET /api/games` (optional `platform`, `q`)
-  - `GET /api/articles` (optional `category`, `platform`, `q`)
-  - `GET /api/articles/:slug`
-- Seed content: 8 game profiles and 6 evergreen knowledge articles
-- No paid API, third-party runtime dependency, analytics tracker, user accounts or community submission feature
+  - `GET /api/articles` and `GET /api/articles/:slug`
+  - `GET /api/characters` (optional `game_id`, `q`)
+  - `GET /api/guides` and `GET /api/guides/:slug`
+  - `GET /api/news` (published + verified items only)
+- No paid API, third-party runtime dependency, analytics tracker, or public write endpoint
 
 ## Content integrity
-Seed game records are directory entries with links to official game websites; they are not a live status feed. The articles are foundational educational material, not breaking news or version-specific guides. Before publishing game-specific stats, patch notes, tier lists or formulas, verify official developer/publisher sources, note the game version and publication/update date, and distinguish sourced facts from editorial analysis. Do not copy copyrighted game artwork or articles.
+Game and character directory entries are starting records, not a live game-data feed. Starter guides are general and intentionally avoid claiming patch-specific numbers. Before publishing stats, patch notes, tier lists or formulas, verify official developer/publisher sources, note game version and publication/update date, and distinguish sourced facts from editorial analysis. Do not copy copyrighted game artwork or articles.
 
 ## Data model
-- `games`: game directory metadata and official links
-- `articles`: published educational articles and summaries
+`games`, `articles`, `characters`, `guides`, `news_sources`, `news_items`.
+The news table starts empty by design; no unverified or invented breaking news is published.
 
 ## Deployment
-Worker source: `worker.js`
-Cloudflare D1 binding: `DB`
+Worker source: `worker.js`; D1 binding: `DB`.
+Schema for character, guide and news tables: `0002-content-expansion.sql`.
