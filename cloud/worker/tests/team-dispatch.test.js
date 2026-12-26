@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildTeamDispatch, verifyTeamDispatch } from "../src/team-dispatch.js";
+import { buildTeamDispatch, verifyTeamDispatch, shouldContinueDebate } from "../src/team-dispatch.js";
 
 const agents = [
   { id: "r1", role: "researcher", status: "active" },
@@ -47,4 +47,13 @@ test("verifier requires one distinct active identity per specialist role", () =>
   const plan = buildTeamDispatch(agents, "Improve MA Core");
   const unsafe = { ...plan, steps: plan.steps.map(step => step.role === "supervisor" ? { ...step, agentId: "r1" } : step) };
   assert.ok(verifyTeamDispatch(unsafe).failures.includes("TEAM_SPECIALISTS_NOT_DISTINCT"));
+});
+
+
+test("adaptive debate opens the optional exchange only on an explicit CONTINUE decision", () => {
+  assert.equal(shouldContinueDebate("Findings\\nMA_DEBATE_DECISION: CONTINUE"), true);
+  assert.equal(shouldContinueDebate("MA_DEBATE_DECISION: PROCEED"), false);
+  assert.equal(shouldContinueDebate("The analyst forgot to decide."), false);
+  assert.equal(shouldContinueDebate("MA_DEBATE_DECISION: CONTINUE" + "x".repeat(12001)), false);
+  assert.equal(shouldContinueDebate(null), false);
 });
