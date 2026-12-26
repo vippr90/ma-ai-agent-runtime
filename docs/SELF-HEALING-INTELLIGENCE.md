@@ -37,3 +37,14 @@ The workflow borrows concepts, not runtime dependencies, from:
 - [OpenSelfHosting Skills](https://github.com/OpenSelfHosting/skills): systematic debugging and test-driven changes.
 
 These projects are not bundled or executed by MA Core.
+
+
+## Root-cause analysis and repair planning
+
+The administrator-only `GET /api/system/repair-plan/{incidentId}` endpoint creates a deterministic plan from the stored incident classification and allowlisted context. Each plan separates a primary hypothesis from alternatives, lists evidence to collect, proposes bounded remediation steps, defines verification gates and includes rollback guidance.
+
+The plan is explicitly advisory-only. A structural verifier rejects plans without evidence, remediation, verification or rollback, and rejects any plan that enables automatic patching, production mutation or deployment. No model call is made and no provider quota is consumed. This keeps diagnosis available without activating paid services or exposing incident details to external providers.
+
+## Independent verification boundary
+
+The plan verifier checks completeness and safety policy; it does not claim that a code patch is correct. A future repair-candidate gate must independently reproduce the defect, run regression and full CI tests, inspect the patch for security impact, and verify rollback before any release. Production deployment remains a separate controlled step.
