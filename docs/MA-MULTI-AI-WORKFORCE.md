@@ -56,3 +56,13 @@ The first Analyst turn is an adaptive gate. It must end with `MA_DEBATE_DECISION
 The admin-only `GET /api/team/intelligence/{taskId}` endpoint evaluates a completed or in-progress team task using its existing task-scoped conversation ledger and step records. It reports specialist contribution coverage, evidence/uncertainty/risk language signals, adaptive debate decision recognition, skipped optional debate steps, and failed/blocked steps.
 
 This is deterministic structural coverage diagnostics, not a factual truth score, model-quality benchmark, source authenticity check, or independent AI judge. It does not call any model, add provider quota usage, create new tables, or expose transcript contents in the response. The endpoint is read-only and administrator-authenticated.
+
+
+## Verified agent performance (Phase 1)
+
+- `GET /api/team/performance` reports per-agent verified outcome counts and success rates.
+- `POST /api/team/outcomes` records one administrator-verified outcome per agent per completed task.
+- A record requires an evidence reference and is accepted only when the task is completed and the agent has a completed step in it.
+- Outcomes are `success`, `partial`, or `failure`; evidence and notes are length-bounded.
+- Fewer than five verified outcomes are marked as an insufficient sample.
+- This phase does not autonomously judge truth, change assignments, disable agents, or call additional models. Adaptation requires a larger validated dataset and a separately reviewed policy.
