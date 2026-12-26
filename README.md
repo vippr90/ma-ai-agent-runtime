@@ -114,7 +114,7 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 
 ## Self-healing
 
-The existing Cloud Worker now includes a scheduled, bounded reconciliation pass for provably inconsistent task state. It repairs orphaned running steps under terminal tasks and clears lease metadata from non-running tasks. It does not retry provider calls, replay external actions, change permissions, or delete data. Administrators can trigger it with `POST /api/system/self-healing`. See [Self-Healing documentation](docs/SELF-HEALING.md).
+The existing Cloud Worker now includes a scheduled, bounded reconciliation pass for provably inconsistent task state. It repairs orphaned running steps under terminal tasks and clears lease metadata from non-running tasks. It does not retry provider calls, replay external actions, change permissions, or delete data. Administrators can trigger it with `POST /api/system/self-healing`. See [Self-Healing documentation](docs/SELF-HEALING.md) and [Self-Healing Intelligence](docs/SELF-HEALING-INTELLIGENCE.md).
 
 ## Self-diagnostics
 
@@ -139,3 +139,8 @@ Calls run concurrently; individual provider failures are isolated and returned s
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Never commit API keys, access tokens, personal data, or production secrets.
+
+
+## Self-Healing Intelligence
+
+The Cloud Worker records privacy-minimized incidents from unhandled API failures, task-step failures and scheduled reconciliation errors. Incidents are grouped by source and normalized error code, then classified with deterministic repair guidance. The administrator-only `GET /api/system/incidents` endpoint returns bounded open incidents. Raw exception messages, stack traces, prompts, request bodies, credentials, provider responses and memory contents are excluded. The first release does not execute AI-generated patches or perform arbitrary automatic repairs; code changes must pass isolated CI and independent verification.
