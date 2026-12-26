@@ -9,6 +9,16 @@ The administrator-only `POST /api/team/dispatch` endpoint turns an objective int
 
 Each phase is assigned to a distinct active agent with the matching role. The task-step dependency graph enforces the phase order and makes prior outputs available to later phases. The existing Cloudflare scheduled handler claims queued orchestrated tasks and executes their steps. Provider calls remain routed through the existing MA-MIN configuration; this feature adds no provider, credential, paid API, service or secret.
 
+## Automatic routing
+
+Use the administrator-authenticated `POST /api/team/auto-dispatch` endpoint with the same JSON body as explicit dispatch. A deterministic, zero-inference classifier evaluates multi-step, engineering, decision, risk and deliverable signals:
+
+- Bounded questions return `single_agent_recommended` without creating a task or consuming provider quota.
+- Complex, multi-step or higher-impact objectives are queued through the same four-role team workflow.
+- The response includes the routing score, matched reason categories and whether work was queued.
+
+This classifier is intentionally conservative and transparent. It does not call an additional model, enable a provider, or incur extra inference cost. The explicit `POST /api/team/dispatch` endpoint remains available when the caller has already decided a team is required.
+
 ## Dispatch
 
 Send an administrator-authenticated JSON request:
