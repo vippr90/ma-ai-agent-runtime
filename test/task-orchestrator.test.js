@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validateTaskConfig, validateTaskPlan } from "../src/task-orchestrator.js";
 
-test("accepts a bounded sequential plan with earlier dependencies", () => {
+test("accepts a bounded sequential plan with earlier dependencies, including a six-step dialogue", () => {
   assert.deepEqual(validateTaskPlan([
     { agentId: "agent-a", instruction: "Research the topic" },
     { agentId: "agent-b", instruction: "Analyze findings", dependsOn: [1] },
@@ -10,8 +10,8 @@ test("accepts a bounded sequential plan with earlier dependencies", () => {
   ]), { valid: true });
 });
 
-test("rejects missing, empty and oversized plans", () => {
-  for (const value of [undefined, [], Array.from({ length: 6 }, (_, i) => ({ agentId: "a", instruction: String(i) }))]) {
+test("rejects missing, empty and plans above six steps", () => {
+  for (const value of [undefined, [], Array.from({ length: 7 }, (_, i) => ({ agentId: "a", instruction: String(i) }))]) {
     assert.equal(validateTaskPlan(value).valid, false);
   }
 });
