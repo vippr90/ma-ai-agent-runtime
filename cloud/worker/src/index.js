@@ -373,6 +373,64 @@ async function handleApi(request, env) {
     return json({ status: "plan_ready", plan, verification });
   }
 
+
+  if (path === "/api/team/performance") {
+    if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
+    if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+    const rows = await env.DB.prepare(
+      "SELECT a.id AS agent_id, a.name, a.role, a.status, COUNT(o.id) AS verified_outcomes, " +
+      "SUM(CASE WHEN o.outcome = 'success' THEN 1 ELSE 0 END) AS successes, " +
+      "SUM(CASE WHEN o.outcome = 'partial' THEN 1 ELSE 0 END) AS partials, " +
+      "SUM(CASE WHEN o.outcome = 'failure' THEN 1 ELSE 0 END) AS failures, " +
+      "MAX(o.verified_at) AS last_verified_at " +
+      "FROM agents a LEFT JOIN verified_agent_outcomes o ON o.agent_id = a.id " +
+      "GROUP BY a.id, a.name, a.role, a.status ORDER BY a.role, a.name LIMIT 100"
+    ).all();
+    const agents = (rows.results || []).map(row => {
+      const total = Number(row.verified_outcomes || 0), successes = Number(row.successes || 0);
+      return { agentId: row.agent_id, name: row.name, role: row.role, status: row.status,
+        verifiedOutcomes: total, successes, partials: Number(row.partials || 0), failures: Number(row.failures || 0),
+        successRate: total ? Number((successes / total).toFixed(4)) : null,
+        sampleAdequacy: total >= 5 ? "minimum_sample_reached" : "insufficient_sample",
+        lastVerifiedAt: row.last_verified_at || null };
+    });
+    return json({ assessmentType: "human_verified_outcome_metrics", automaticReassignment: false,
+      autonomousLearning: false,
+      note: "Metrics include only outcomes explicitly verified by an administrator. Small samples are not reliable evidence of agent quality.",
+      agents });
+  }
+
+  if (path === "/api/team/outcomes" && request.method === "POST") {
+    if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const taskId = typeof body.taskId === "string" ? body.taskId.trim() : "";
+    const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
+    const outcome = typeof body.outcome === "string" ? body.outcome : "";
+    const evidenceReference = typeof body.evidenceReference === "string" ? body.evidenceReference.trim().slice(0, 500) : "";
+    const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : "";
+    if (!/^[0-9a-f-]{36}$/i.test(taskId) || !/^[0-9a-f-]{36}$/i.test(agentId))
+      return json({ error: "Valid taskId and agentId are required" }, 400);
+    if (!["success", "partial", "failure"].includes(outcome))
+      return json({ error: "outcome must be success, partial, or failure" }, 400);
+    if (evidenceReference.length < 8)
+      return json({ error: "A verifiable evidenceReference (at least 8 characters) is required" }, 400);
+    const task = await env.DB.prepare("SELECT id, status FROM tasks WHERE id = ?").bind(taskId).first();
+    if (!task) return json({ error: "Task not found" }, 404);
+    if (task.status !== "completed") return json({ error: "Only completed tasks can receive verified outcomes" }, 409);
+    const participation = await env.DB.prepare(
+      "SELECT s.agent_id FROM task_steps s WHERE s.task_id = ? AND s.agent_id = ? AND s.status = 'completed' LIMIT 1"
+    ).bind(taskId, agentId).first();
+    if (!participation) return json({ error: "Agent has no completed step in this task" }, 409);
+    const verifiedAt = now();
+    try {
+      await env.DB.prepare("INSERT INTO verified_agent_outcomes (id, task_id, agent_id, outcome, evidence_reference, notes, verified_by, verified_at) VALUES (?, ?, ?, ?, ?, ?, 'admin', ?)")
+        .bind(id(), taskId, agentId, outcome, evidenceReference, notes, verifiedAt).run();
+    } catch { return json({ error: "An outcome for this task and agent already exists" }, 409); }
+    await recordEvent(env, "team.outcome.verified", taskId + ":" + agentId + ":" + outcome);
+    return json({ status: "recorded", taskId, agentId, outcome, verifiedAt }, 201);
+  }
+
   if (path.startsWith("/api/phone-bridge/") && !isAdmin) return json({ error: "Admin authorization required" }, 403);
   if (path === "/api/phone-bridge/health" && request.method === "GET") {
     const response = await phoneBridgeFetch(env, "/v1/health");
