@@ -26,7 +26,7 @@ test("unknown incident remains an explicit hypothesis rather than a claimed root
   const plan = buildRepairPlan({ id: "unknown-1", source: "unknown", error_code: "NEW_UNMAPPED_CODE" });
   assert.equal(plan.classification.code, "UNKNOWN_ERROR");
   assert.equal(plan.diagnosis.confidence, "low");
-  assert.match(plan.diagnosis.primaryHypothesis, /insufficient metadata/i);
+  assert.match(plan.diagnosis.primaryHypothesis, /metadata is insufficient/i);
   assert.equal(verifyRepairPlan(plan).status, "passed");
 });
 
