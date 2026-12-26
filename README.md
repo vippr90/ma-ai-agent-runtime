@@ -112,6 +112,10 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 - [ ] MA-PhoneBridge integration
 - [ ] Signed policy bundles
 
+## Self-diagnostics
+
+The Cloud Worker provides an administrator-only, read-only health report at `GET /api/system/diagnostics`. It checks core D1 tables, task lifecycle counts, expired task leases, suspended agents, and diagnostic query failures. It never returns memory contents or secrets and does not mutate production state. See [Self-Diagnostics documentation](docs/SELF-DIAGNOSTICS.md).
+
 ## Multi-Intelligence Network (MA-MIN)
 
 MA-MIN adds concurrent multi-provider inference through a small, dependency-free adapter layer. Supported protocols are OpenAI-compatible chat completions, Ollama, Anthropic Messages, and Google Gemini. Provider credentials are supplied by the host application and are never stored by the library.
