@@ -182,6 +182,20 @@ CREATE TABLE IF NOT EXISTS team_messages (
 CREATE INDEX IF NOT EXISTS idx_team_messages_task_sequence
   ON team_messages(task_id, sequence_no);
 
+CREATE TABLE IF NOT EXISTS verified_agent_outcomes (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  outcome TEXT NOT NULL CHECK (outcome IN ('success', 'partial', 'failure')),
+  evidence_reference TEXT NOT NULL CHECK (length(evidence_reference) BETWEEN 8 AND 500),
+  notes TEXT NOT NULL DEFAULT '' CHECK (length(notes) <= 1000),
+  verified_by TEXT NOT NULL,
+  verified_at TEXT NOT NULL,
+  UNIQUE(task_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS idx_verified_agent_outcomes_agent_time ON verified_agent_outcomes(agent_id, verified_at DESC);
+CREATE INDEX IF NOT EXISTS idx_verified_agent_outcomes_task ON verified_agent_outcomes(task_id);
+
 CREATE TABLE IF NOT EXISTS github_candidates (
   full_name TEXT PRIMARY KEY,
   description TEXT NOT NULL DEFAULT '',
