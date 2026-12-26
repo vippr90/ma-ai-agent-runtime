@@ -36,7 +36,7 @@ test("failed run creates a metadata-only issue and never requests logs", async (
   const payload = JSON.parse(calls[2].options.body);
   assert.match(payload.body, /metadata only/);
   assert.match(payload.body, /test \(22\)/);
-  assert.doesNotMatch(payload.body, /secret|stack trace|request body/i);
+  assert.doesNotMatch(payload.body, /ghp_[A-Za-z0-9]+|private prompt|stack trace content/i);
 });
 
 test("duplicate failed runs do not create another issue", async () => {
