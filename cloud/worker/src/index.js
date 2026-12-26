@@ -10,6 +10,7 @@ import { runSelfDiagnostics } from "./self-diagnostics.js";
 import { runSelfHealing } from "./self-healing.js";
 import { listIncidents, recordIncident } from "./error-intelligence.js";
 import { buildRepairPlan, verifyRepairPlan } from "./repair-planner.js";
+import { buildTeamDispatch, verifyTeamDispatch } from "./team-dispatch.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -761,6 +762,42 @@ async function handleApi(request, env) {
     const row = await env.DB.prepare("SELECT id, status, requested, succeeded, result_json, created_at FROM ai_runs WHERE id = ?").bind(runId).first();
     if (!row) return json({ error: "Run not found" }, 404);
     return json({ ...row, result: JSON.parse(row.result_json) });
+  }
+  if (path === "/api/team/dispatch" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const objective = typeof body.objective === "string" ? body.objective.trim() : "";
+    const title = typeof body.title === "string" && body.title.trim()
+      ? body.title.trim().slice(0, 200) : objective.slice(0, 200);
+    const description = typeof body.description === "string" ? body.description.slice(0, 5000) : "";
+    if (!objective || objective.length > 5000) return json({ error: "objective must contain 1–5000 characters" }, 400);
+    const agentRows = await env.DB.prepare("SELECT id, name, role, status FROM agents WHERE status = 'active' ORDER BY created_at ASC LIMIT 100").all();
+    const team = buildTeamDispatch(agentRows.results || [], objective);
+    if (!team.valid) return json({ error: team.error, missingRole: team.missingRole || null }, 409);
+    const teamVerification = verifyTeamDispatch(team);
+    if (teamVerification.status !== "passed") return json({ error: "TEAM_PLAN_VERIFICATION_FAILED", verification: teamVerification }, 500);
+    const planValidation = validateTaskPlan(team.steps);
+    if (!planValidation.valid) return json({ error: "TEAM_PLAN_INVALID" }, 500);
+    let availableProviders;
+    try { availableProviders = buildNetwork(providerConfig(env)).list().map(provider => provider.id); }
+    catch { return json({ error: "Configured provider network is unavailable" }, 503); }
+    const checkedConfig = validateTaskConfig({ providers: body.providers, minResponses: body.minResponses }, availableProviders);
+    if (!checkedConfig.valid) return json({ error: checkedConfig.error }, 400);
+    const timestamp = now(), taskId = id();
+    await env.DB.prepare("INSERT INTO tasks (id, title, description, status, created_at, updated_at, orchestrated, config_json, result_summary, lease_until) VALUES (?, ?, ?, 'queued', ?, ?, 1, ?, NULL, NULL)")
+      .bind(taskId, title || "MA Multi-AI Team Task", description, timestamp, timestamp, JSON.stringify(checkedConfig.config)).run();
+    for (let index = 0; index < team.steps.length; index++) {
+      const step = team.steps[index];
+      await env.DB.prepare("INSERT INTO task_steps (id, task_id, sequence_no, agent_id, instruction, depends_on_json, status, attempts, output_json, error_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, NULL, NULL, ?, ?)")
+        .bind(id(), taskId, index + 1, step.agentId, step.instruction, JSON.stringify(step.dependsOn), timestamp, timestamp).run();
+    }
+    await recordEvent(env, "team.dispatch.queued", taskId + ":" + team.steps.map(step => step.role).join(","));
+    return json({
+      task: { id: taskId, title: title || "MA Multi-AI Team Task", status: "queued", phases: team.steps.length, createdAt: timestamp },
+      team: team.steps.map((step, index) => ({ sequence: index + 1, role: step.role, agentId: step.agentId, dependsOn: step.dependsOn })),
+      verification: teamVerification,
+      execution: "queued_for_cloud_scheduler"
+    }, 201);
   }
   if (path === "/api/tasks" && request.method === "GET") {
     const result = await env.DB.prepare("SELECT id, title, description, status, created_at, updated_at FROM tasks ORDER BY created_at DESC LIMIT 100").all();
