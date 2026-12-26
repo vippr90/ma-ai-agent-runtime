@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
 const API = "https://api.github.com";
 
@@ -84,7 +85,7 @@ async function main() {
   process.stdout.write(JSON.stringify(result) + "\n");
 }
 
-if (process.env.GITHUB_EVENT_PATH) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(error => {
     process.stderr.write(String(error?.message || "TRIAGE_FAILED") + "\n");
     process.exitCode = 1;
