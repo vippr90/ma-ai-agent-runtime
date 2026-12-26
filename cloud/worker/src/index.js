@@ -9,6 +9,7 @@ import { handleChatRoom } from "./chat-room.js";
 import { runSelfDiagnostics } from "./self-diagnostics.js";
 import { runSelfHealing } from "./self-healing.js";
 import { listIncidents, recordIncident } from "./error-intelligence.js";
+import { buildRepairPlan, verifyRepairPlan } from "./repair-planner.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -324,6 +325,26 @@ async function handleApi(request, env) {
     if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
     const requestedLimit = Number.parseInt(url.searchParams.get("limit") || "25", 10);
     return json(await listIncidents(env, { limit: requestedLimit }));
+  }
+
+  if (path.startsWith("/api/system/repair-plan/")) {
+    if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
+    if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+    const incidentId = path.slice("/api/system/repair-plan/".length);
+    if (!/^[a-f0-9-]{16,64}$/i.test(incidentId)) return json({ error: "Invalid incident id" }, 400);
+    let incident;
+    try {
+      incident = await env.DB.prepare(
+        "SELECT id, source, error_code, severity, status, occurrences, first_seen_at, last_seen_at, context_json FROM system_incidents WHERE id = ?"
+      ).bind(incidentId).first();
+    } catch {
+      return json({ error: "Incident lookup unavailable" }, 503);
+    }
+    if (!incident) return json({ error: "Incident not found" }, 404);
+    const plan = buildRepairPlan(incident);
+    const verification = verifyRepairPlan(plan);
+    if (verification.status !== "passed") return json({ error: "Repair plan verification failed", verification }, 500);
+    return json({ status: "plan_ready", plan, verification });
   }
 
   if (path.startsWith("/api/phone-bridge/") && !isAdmin) return json({ error: "Admin authorization required" }, 403);
