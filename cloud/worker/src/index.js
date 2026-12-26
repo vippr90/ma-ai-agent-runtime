@@ -302,7 +302,7 @@ async function handleApi(request, env) {
     if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
     if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
     const report = await runSelfDiagnostics(env);
-    await recordEvent(env, "system.diagnostics.completed", report.status);
+    try { await recordEvent(env, "system.diagnostics.completed", report.status); } catch { /* diagnostics remain available if audit storage is degraded */ }
     return json(report);
   }
 
