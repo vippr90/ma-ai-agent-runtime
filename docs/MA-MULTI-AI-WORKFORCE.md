@@ -44,3 +44,8 @@ The response returns the queued task ID, six-step role/agent sequence, dependenc
 - The supervisor is a distinct agent identity, not a cryptographic or guaranteed independent truth oracle. Its output remains model-generated and must be checked against evidence and tests.
 - The worker phase produces text deliverables unless a separately authorized tool is available. This workflow does not grant repository write, deployment, shell or production mutation permissions.
 - No paid provider is enabled by this feature.
+
+
+## Adaptive bounded debate
+
+The first Analyst turn is an adaptive gate. It must end with `MA_DEBATE_DECISION: CONTINUE` only when a material unresolved question could change the result or create a significant safety, correctness, or cost risk. Otherwise it ends with `MA_DEBATE_DECISION: PROCEED`. Only the exact explicit CONTINUE marker enables the optional Researcher clarification and Analyst review steps. Missing, malformed, or ambiguous decisions fail closed and mark those two queued steps as skipped; the Worker and Supervisor continue because the skipped steps are terminal completed records with no fabricated transcript messages. The maximum remains six durable steps and two distinct debate turns; there is no loop or dynamically expanding plan. This gate reduces unnecessary model calls but is not an independent truth guarantee.
