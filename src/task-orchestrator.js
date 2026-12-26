@@ -1,6 +1,6 @@
 export function validateTaskPlan(steps) {
-  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 5) {
-    return { valid: false, error: "Orchestrated tasks require 1–5 steps" };
+  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 6) {
+    return { valid: false, error: "Orchestrated tasks require 1–6 steps" };
   }
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
