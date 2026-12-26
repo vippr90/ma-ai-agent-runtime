@@ -13,6 +13,7 @@ import { buildRepairPlan, verifyRepairPlan } from "./repair-planner.js";
 import { buildTeamDispatch, verifyTeamDispatch, shouldContinueDebate } from "./team-dispatch.js";
 import { assessTeamNeed } from "./team-router.js";
 import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
+import { evaluateTeamIntelligence } from "./team-intelligence.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -786,6 +787,17 @@ async function handleApi(request, env) {
     const row = await env.DB.prepare("SELECT id, status, requested, succeeded, result_json, created_at FROM ai_runs WHERE id = ?").bind(runId).first();
     if (!row) return json({ error: "Run not found" }, 404);
     return json({ ...row, result: JSON.parse(row.result_json) });
+  }
+  const teamIntelligenceMatch = path.match(/^\\/api\\/team\\/intelligence\\/([0-9a-f-]{36})$/i);
+  if (teamIntelligenceMatch && request.method === "GET") {
+    const taskId = teamIntelligenceMatch[1];
+    const task = await env.DB.prepare("SELECT id, title, status, created_at, updated_at FROM tasks WHERE id = ? AND orchestrated = 1").bind(taskId).first();
+    if (!task) return json({ error: "Team task not found" }, 404);
+    const [messageRows, stepRows] = await Promise.all([
+      env.DB.prepare("SELECT sequence_no, role, message_type, content, created_at FROM team_messages WHERE task_id = ? ORDER BY sequence_no ASC LIMIT 8").bind(taskId).all(),
+      env.DB.prepare("SELECT sequence_no, status, error_code FROM task_steps WHERE task_id = ? ORDER BY sequence_no ASC LIMIT 6").bind(taskId).all()
+    ]);
+    return json({ intelligence: evaluateTeamIntelligence({ task, messages: messageRows.results || [], steps: stepRows.results || [] }) });
   }
   if ((path === "/api/team/dispatch" || path === "/api/team/auto-dispatch") && request.method === "POST") {
     let body;
