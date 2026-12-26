@@ -6,6 +6,7 @@ import { getBuiltinSkillManifest, listSkillsForRole, validateSkillRun } from "..
 import { hashSkillManifest, validateSkillManifest, validateSkillTransition } from "../../../src/skill-governance.js";
 import { handleDesktopBridge } from "./desktop-bridge.js";
 import { handleChatRoom } from "./chat-room.js";
+import { runSelfDiagnostics } from "./self-diagnostics.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -296,6 +297,14 @@ async function handleApi(request, env) {
   const isAdmin = authorized(request, env);
   const identity = isAdmin ? null : await authenticateAgent(request, env);
   if (!isAdmin && !identity) return json({ error: "Unauthorized" }, 401);
+
+  if (path === "/api/system/diagnostics") {
+    if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
+    if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+    const report = await runSelfDiagnostics(env);
+    await recordEvent(env, "system.diagnostics.completed", report.status);
+    return json(report);
+  }
 
   if (path.startsWith("/api/phone-bridge/") && !isAdmin) return json({ error: "Admin authorization required" }, 403);
   if (path === "/api/phone-bridge/health" && request.method === "GET") {
