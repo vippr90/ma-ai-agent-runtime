@@ -10,6 +10,15 @@ test("accepts a bounded sequential plan with earlier dependencies, including a s
   ]), { valid: true });
 });
 
+test("accepts six bounded steps with repeated agent identities for dialogue turns", () => {
+  const steps = Array.from({ length: 6 }, (_, index) => ({
+    agentId: index % 2 === 0 ? "researcher" : "analyst",
+    instruction: "Dialogue step " + (index + 1),
+    dependsOn: index === 0 ? [] : Array.from({ length: index }, (_, dependency) => dependency + 1)
+  }));
+  assert.deepEqual(validateTaskPlan(steps), { valid: true });
+});
+
 test("rejects missing, empty and plans above six steps", () => {
   for (const value of [undefined, [], Array.from({ length: 7 }, (_, i) => ({ agentId: "a", instruction: String(i) }))]) {
     assert.equal(validateTaskPlan(value).valid, false);
