@@ -49,3 +49,10 @@ The response returns the queued task ID, six-step role/agent sequence, dependenc
 ## Adaptive bounded debate
 
 The first Analyst turn is an adaptive gate. It must end with `MA_DEBATE_DECISION: CONTINUE` only when a material unresolved question could change the result or create a significant safety, correctness, or cost risk. Otherwise it ends with `MA_DEBATE_DECISION: PROCEED`. Only the exact explicit CONTINUE marker enables the optional Researcher clarification and Analyst review steps. Missing, malformed, or ambiguous decisions fail closed and mark those two queued steps as skipped; the Worker and Supervisor continue because the skipped steps are terminal completed records with no fabricated transcript messages. The maximum remains six durable steps and two distinct debate turns; there is no loop or dynamically expanding plan. This gate reduces unnecessary model calls but is not an independent truth guarantee.
+
+
+## Workforce intelligence diagnostics
+
+The admin-only `GET /api/team/intelligence/{taskId}` endpoint evaluates a completed or in-progress team task using its existing task-scoped conversation ledger and step records. It reports specialist contribution coverage, evidence/uncertainty/risk language signals, adaptive debate decision recognition, skipped optional debate steps, and failed/blocked steps.
+
+This is deterministic structural coverage diagnostics, not a factual truth score, model-quality benchmark, source authenticity check, or independent AI judge. It does not call any model, add provider quota usage, create new tables, or expose transcript contents in the response. The endpoint is read-only and administrator-authenticated.
