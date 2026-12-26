@@ -10,7 +10,7 @@ import { runSelfDiagnostics } from "./self-diagnostics.js";
 import { runSelfHealing } from "./self-healing.js";
 import { listIncidents, recordIncident } from "./error-intelligence.js";
 import { buildRepairPlan, verifyRepairPlan } from "./repair-planner.js";
-import { buildTeamDispatch, verifyTeamDispatch } from "./team-dispatch.js";
+import { buildTeamDispatch, verifyTeamDispatch, shouldContinueDebate } from "./team-dispatch.js";
 import { assessTeamNeed } from "./team-router.js";
 import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
 export { MAChatRoom } from "./chat-room.js";
@@ -279,6 +279,17 @@ async function executeTask(env, taskId) {
       const output = JSON.stringify(result).slice(0, 12000);
       await env.DB.prepare("UPDATE task_steps SET status = 'completed', output_json = ?, error_code = NULL, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(output, now(), step.id, leaseToken).run();
       outputs.push({ sequence_no: step.sequence_no, status: "completed", output: output.slice(0, 4000) });
+      if (step.sequence_no === 2 && agent.role === "analyst" && !shouldContinueDebate(output)) {
+        const skippedAt = now();
+        for (const optionalStep of steps.filter(item => item.sequence_no === 3 || item.sequence_no === 4)) {
+          await env.DB.prepare("UPDATE task_steps SET status = 'completed', output_json = NULL, error_code = 'DEBATE_SKIPPED_ADAPTIVE_GATE', updated_at = ? WHERE id = ? AND status = 'queued' AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)")
+            .bind(skippedAt, optionalStep.id, leaseToken).run();
+          optionalStep.status = "completed";
+          optionalStep.output_json = null;
+          optionalStep.updated_at = skippedAt;
+        }
+        await recordEvent(env, "team.debate.optional_round_skipped", taskId + ":analyst-proceeded");
+      }
       const message = buildTeamMessage({ taskId, sequenceNo: step.sequence_no, agentId: agent.id, role: agent.role, content: output, createdAt: now() });
       if (message.valid) await env.DB.prepare("INSERT OR IGNORE INTO team_messages (id, task_id, sequence_no, agent_id, role, message_type, content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(id(), taskId, message.message.sequenceNo, message.message.agentId, message.message.role, message.message.messageType, message.message.content, message.message.createdAt).run();
