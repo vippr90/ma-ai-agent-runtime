@@ -1,22 +1,22 @@
 const TEAM_SEQUENCE = Object.freeze([
   {
     role: "researcher",
-    instruction: "RESEARCH PHASE. Investigate the objective using the available context and evidence. Separate verified facts, assumptions, unknowns and source-quality limits. Return concise findings and concrete evidence. Do not invent browsing, tests or actions."
+    instruction: "RESEARCH PHASE / EVIDENCE BRIEF. Investigate the objective using the available context and evidence. Separate verified facts, assumptions, unknowns and source-quality limits. Return concise findings and concrete evidence. Anticipate reasonable objections and identify evidence that could disprove your findings. Do not invent browsing, tests or actions."
   },
   {
     role: "analyst",
     dependsOn: [1],
-    instruction: "ANALYSIS PHASE. Critically analyze the objective using the research output from the previous step. Identify gaps, contradictions, alternatives, dependencies and the strongest evidence-supported approach. Explicitly challenge weak assumptions."
+    instruction: "ANALYSIS PHASE / CRITICAL CHALLENGE. Read the shared team conversation, especially the researcher evidence brief. Identify gaps, contradictions, alternatives and dependencies; explicitly challenge weak assumptions and state what evidence would change your view."
   },
   {
     role: "worker",
     dependsOn: [1, 2],
-    instruction: "EXECUTION-DESIGN PHASE. Produce the concrete deliverable or implementation plan using the research and analysis outputs. Stay within the stated scope; do not claim to have changed files, deployed systems or executed tools unless the task environment actually provided that capability. Include tests and rollback considerations."
+    instruction: "EXECUTION-DESIGN PHASE / RESPONSE TO CHALLENGE. Read and directly address the analyst's critical challenge and researcher evidence brief. Produce the concrete deliverable or implementation plan. Separate completed actions from proposals. Do not claim changes, deployments or tests unless actually performed. Include tests and rollback considerations."
   },
   {
     role: "supervisor",
     dependsOn: [1, 2, 3],
-    instruction: "INDEPENDENT REVIEW AND SYNTHESIS PHASE. Review all prior outputs as a skeptical supervisor. Look for unsupported claims, omissions, security/cost risks and contradictions. Reject or qualify weak conclusions. Return the final recommendation, unresolved risks and explicit verification status. Do not mark unexecuted work as completed."
+    instruction: "SUPERVISOR ADJUDICATION. Review the complete shared conversation. Evaluate the research, analyst challenge and worker response. Resolve disagreements only when evidence supports doing so; otherwise preserve uncertainty. Identify unsupported claims, omissions, security/cost risks and contradictions. Return the final recommendation, unresolved risks and explicit verification status. Do not mark unexecuted work as completed."
   }
 ]);
 
