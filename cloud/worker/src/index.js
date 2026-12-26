@@ -11,6 +11,7 @@ import { runSelfHealing } from "./self-healing.js";
 import { listIncidents, recordIncident } from "./error-intelligence.js";
 import { buildRepairPlan, verifyRepairPlan } from "./repair-planner.js";
 import { buildTeamDispatch, verifyTeamDispatch } from "./team-dispatch.js";
+import { assessTeamNeed } from "./team-router.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -763,7 +764,7 @@ async function handleApi(request, env) {
     if (!row) return json({ error: "Run not found" }, 404);
     return json({ ...row, result: JSON.parse(row.result_json) });
   }
-  if (path === "/api/team/dispatch" && request.method === "POST") {
+  if ((path === "/api/team/dispatch" || path === "/api/team/auto-dispatch") && request.method === "POST") {
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
     const objective = typeof body.objective === "string" ? body.objective.trim() : "";
@@ -771,6 +772,13 @@ async function handleApi(request, env) {
       ? body.title.trim().slice(0, 200) : objective.slice(0, 200);
     const description = typeof body.description === "string" ? body.description.slice(0, 5000) : "";
     if (!objective || objective.length > 5000) return json({ error: "objective must contain 1–5000 characters" }, 400);
+    const routing = path === "/api/team/auto-dispatch"
+      ? assessTeamNeed(objective)
+      : { valid: true, mode: "multi_ai_team", score: null, reasons: ["explicit_team_request"], rationale: "Explicit team dispatch requested." };
+    if (!routing.valid) return json({ error: routing.error }, 400);
+    if (routing.mode === "single_agent") {
+      return json({ decision: "single_agent_recommended", routing, queued: false, reason: "This objective is bounded; avoid unnecessary multi-agent inference and quota use." });
+    }
     const agentRows = await env.DB.prepare("SELECT id, name, role, status FROM agents WHERE status = 'active' ORDER BY created_at ASC LIMIT 100").all();
     const team = buildTeamDispatch(agentRows.results || [], objective);
     if (!team.valid) return json({ error: team.error, missingRole: team.missingRole || null }, 409);
@@ -796,6 +804,7 @@ async function handleApi(request, env) {
       task: { id: taskId, title: title || "MA Multi-AI Team Task", status: "queued", phases: team.steps.length, createdAt: timestamp },
       team: team.steps.map((step, index) => ({ sequence: index + 1, role: step.role, agentId: step.agentId, dependsOn: step.dependsOn })),
       verification: teamVerification,
+      routing,
       execution: "queued_for_cloud_scheduler"
     }, 201);
   }
