@@ -34,8 +34,8 @@ export function evaluateTeamIntelligence({ task, messages, steps } = {}) {
   const combinedText = safeMessages.map(item => boundedText(item?.content)).join("\n");
   const analystGate = safeMessages.find(item => item?.role === "analyst" && Number(item.sequence_no) === 2);
   const gateText = boundedText(analystGate?.content);
-  const debateDecision = /MA_DEBATE_DECISION\\s*:\\s*CONTINUE\\b/i.test(gateText)
-    ? "continue" : /MA_DEBATE_DECISION\\s*:\\s*PROCEED\\b/i.test(gateText) ? "proceed" : "missing_or_unrecognized";
+  const debateDecision = /MA_DEBATE_DECISION\s*:\s*CONTINUE\b/i.test(gateText)
+    ? "continue" : /MA_DEBATE_DECISION\s*:\s*PROCEED\b/i.test(gateText) ? "proceed" : "missing_or_unrecognized";
   const completedSteps = safeSteps.filter(item => item?.status === "completed").length;
   const failedSteps = safeSteps.filter(item => item?.status === "failed" || item?.status === "blocked").length;
   const skippedOptionalSteps = safeSteps.filter(item => item?.error_code === "DEBATE_SKIPPED_ADAPTIVE_GATE").length;
