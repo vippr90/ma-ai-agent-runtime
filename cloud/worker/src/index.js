@@ -8,6 +8,7 @@ import { handleDesktopBridge } from "./desktop-bridge.js";
 import { handleChatRoom } from "./chat-room.js";
 import { runSelfDiagnostics } from "./self-diagnostics.js";
 import { runSelfHealing } from "./self-healing.js";
+import { listIncidents, recordIncident } from "./error-intelligence.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -268,6 +269,7 @@ async function executeTask(env, taskId) {
       outputs.push({ sequence_no: step.sequence_no, status: "completed", output: output.slice(0, 4000) });
       await recordEvent(env, "task.step.completed", taskId + ":" + step.sequence_no);
     } catch (error) {
+      await recordIncident(env, { source: "task.step", code: error?.code || "TASK_STEP_FAILURE", context: { component: "task-orchestrator" } });
       await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = ?, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(error.code || "PROVIDER_FAILURE", now(), step.id, leaseToken).run();
       outputs.push({ sequence_no: step.sequence_no, status: "failed" });
       failed = true;
@@ -315,6 +317,13 @@ async function handleApi(request, env) {
     const report = await runSelfDiagnostics(env);
     try { await recordEvent(env, "system.diagnostics.completed", report.status); } catch { /* diagnostics remain available if audit storage is degraded */ }
     return json(report);
+  }
+
+  if (path === "/api/system/incidents") {
+    if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
+    if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+    const requestedLimit = Number.parseInt(url.searchParams.get("limit") || "25", 10);
+    return json(await listIncidents(env, { limit: requestedLimit }));
   }
 
   if (path.startsWith("/api/phone-bridge/") && !isAdmin) return json({ error: "Admin authorization required" }, 403);
@@ -794,7 +803,8 @@ export default {
     if (url.pathname.startsWith("/api/")) {
       try { return await handleApi(request, env); }
       catch (error) {
-        console.error("MA Cloud API error", error?.message || "unknown");
+        await recordIncident(env, { source: "worker.fetch", code: error?.code || "INTERNAL_ERROR", context: { route: url.pathname, method: request.method } });
+        console.error("MA Cloud API error", error?.code || "INTERNAL_ERROR");
         return json({ error: "Internal server error" }, 500);
       }
     }
@@ -802,12 +812,19 @@ export default {
   },
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
-      await recordEvent(env, "scheduler.heartbeat", controller.cron);
-      const queued = await env.DB.prepare("SELECT id FROM tasks WHERE orchestrated = 1 AND (status = 'queued' OR (status = 'running' AND lease_until < ?)) ORDER BY created_at ASC LIMIT 1").bind(now()).first();
-      if (queued) await executeTask(env, queued.id);
-      const healing = await runSelfHealing(env);
-      if (healing.status === "repaired") {
-        try { await recordEvent(env, "system.self_healing.completed", JSON.stringify(healing.repaired)); } catch { /* scheduled repair remains valid if audit storage is degraded */ }
+      try {
+        await recordEvent(env, "scheduler.heartbeat", controller.cron);
+        const queued = await env.DB.prepare("SELECT id FROM tasks WHERE orchestrated = 1 AND (status = 'queued' OR (status = 'running' AND lease_until < ?)) ORDER BY created_at ASC LIMIT 1").bind(now()).first();
+        if (queued) await executeTask(env, queued.id);
+        const healing = await runSelfHealing(env);
+        if (healing.status === "repaired") {
+          try { await recordEvent(env, "system.self_healing.completed", JSON.stringify(healing.repaired)); } catch { /* scheduled repair remains valid if audit storage is degraded */ }
+        }
+        if (healing.status === "degraded") {
+          await recordIncident(env, { source: "scheduler.self-healing", code: "SELF_HEALING_QUERY_FAILED", context: { component: "self-healing" } });
+        }
+      } catch (error) {
+        await recordIncident(env, { source: "scheduler", code: error?.code || "INTERNAL_ERROR", context: { component: "scheduled-handler" } });
       }
     })());
   }
