@@ -7,6 +7,7 @@ import { hashSkillManifest, validateSkillManifest, validateSkillTransition } fro
 import { handleDesktopBridge } from "./desktop-bridge.js";
 import { handleChatRoom } from "./chat-room.js";
 import { runSelfDiagnostics } from "./self-diagnostics.js";
+import { runSelfHealing } from "./self-healing.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -297,6 +298,16 @@ async function handleApi(request, env) {
   const isAdmin = authorized(request, env);
   const identity = isAdmin ? null : await authenticateAgent(request, env);
   if (!isAdmin && !identity) return json({ error: "Unauthorized" }, 401);
+
+  if (path === "/api/system/self-healing") {
+    if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
+    if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+    const report = await runSelfHealing(env);
+    if (report.status === "repaired") {
+      try { await recordEvent(env, "system.self_healing.completed", JSON.stringify(report.repaired)); } catch { /* repair result remains available if audit storage is degraded */ }
+    }
+    return json(report);
+  }
 
   if (path === "/api/system/diagnostics") {
     if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
@@ -794,6 +805,10 @@ export default {
       await recordEvent(env, "scheduler.heartbeat", controller.cron);
       const queued = await env.DB.prepare("SELECT id FROM tasks WHERE orchestrated = 1 AND (status = 'queued' OR (status = 'running' AND lease_until < ?)) ORDER BY created_at ASC LIMIT 1").bind(now()).first();
       if (queued) await executeTask(env, queued.id);
+      const healing = await runSelfHealing(env);
+      if (healing.status === "repaired") {
+        try { await recordEvent(env, "system.self_healing.completed", JSON.stringify(healing.repaired)); } catch { /* scheduled repair remains valid if audit storage is degraded */ }
+      }
     })());
   }
 };

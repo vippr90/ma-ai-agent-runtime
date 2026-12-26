@@ -112,6 +112,10 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 - [ ] MA-PhoneBridge integration
 - [ ] Signed policy bundles
 
+## Self-healing
+
+The existing Cloud Worker now includes a scheduled, bounded reconciliation pass for provably inconsistent task state. It repairs orphaned running steps under terminal tasks and clears lease metadata from non-running tasks. It does not retry provider calls, replay external actions, change permissions, or delete data. Administrators can trigger it with `POST /api/system/self-healing`. See [Self-Healing documentation](docs/SELF-HEALING.md).
+
 ## Self-diagnostics
 
 The Cloud Worker provides an administrator-only, read-only health report at `GET /api/system/diagnostics`. It checks core D1 tables, task lifecycle counts, expired task leases, suspended agents, and diagnostic query failures. It never returns memory contents or secrets and does not mutate production state. See [Self-Diagnostics documentation](docs/SELF-DIAGNOSTICS.md).
