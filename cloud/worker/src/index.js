@@ -14,6 +14,7 @@ import { buildTeamDispatch, verifyTeamDispatch, shouldContinueDebate } from "./t
 import { assessTeamNeed } from "./team-router.js";
 import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
 import { evaluateTeamIntelligence } from "./team-intelligence.js";
+import { summarizeAgentPerformance } from "./team-performance.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -386,18 +387,7 @@ async function handleApi(request, env) {
       "FROM agents a LEFT JOIN verified_agent_outcomes o ON o.agent_id = a.id " +
       "GROUP BY a.id, a.name, a.role, a.status ORDER BY a.role, a.name LIMIT 100"
     ).all();
-    const agents = (rows.results || []).map(row => {
-      const total = Number(row.verified_outcomes || 0), successes = Number(row.successes || 0);
-      return { agentId: row.agent_id, name: row.name, role: row.role, status: row.status,
-        verifiedOutcomes: total, successes, partials: Number(row.partials || 0), failures: Number(row.failures || 0),
-        successRate: total ? Number((successes / total).toFixed(4)) : null,
-        sampleAdequacy: total >= 5 ? "minimum_sample_reached" : "insufficient_sample",
-        lastVerifiedAt: row.last_verified_at || null };
-    });
-    return json({ assessmentType: "human_verified_outcome_metrics", automaticReassignment: false,
-      autonomousLearning: false,
-      note: "Metrics include only outcomes explicitly verified by an administrator. Small samples are not reliable evidence of agent quality.",
-      agents });
+    return json(summarizeAgentPerformance(rows.results || []));
   }
 
   if (path === "/api/team/outcomes" && request.method === "POST") {
