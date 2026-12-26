@@ -788,7 +788,7 @@ async function handleApi(request, env) {
     if (!row) return json({ error: "Run not found" }, 404);
     return json({ ...row, result: JSON.parse(row.result_json) });
   }
-  const teamIntelligenceMatch = path.match(/^\\/api\\/team\\/intelligence\\/([0-9a-f-]{36})$/i);
+  const teamIntelligenceMatch = path.match(/^\/api\/team\/intelligence\/([0-9a-f-]{36})$/i);
   if (teamIntelligenceMatch && request.method === "GET") {
     const taskId = teamIntelligenceMatch[1];
     const task = await env.DB.prepare("SELECT id, title, status, created_at, updated_at FROM tasks WHERE id = ? AND orchestrated = 1").bind(taskId).first();
