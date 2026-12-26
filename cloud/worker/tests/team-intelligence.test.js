@@ -31,7 +31,9 @@ test("workforce intelligence reports role coverage without claiming factual trut
 test("explicit CONTINUE marker and optional messages are recognized", () => {
   const result = evaluateTeamIntelligence({
     task,
-    messages: [...messages, { sequence_no: 3, role: "researcher", content: "Clarification with evidence." }],
+    messages: messages.map(item => item.sequence_no === 2
+      ? { ...item, content: "Critical challenge. MA_DEBATE_DECISION: CONTINUE" }
+      : item).concat({ sequence_no: 3, role: "researcher", content: "Clarification with evidence." }),
     steps
   });
   assert.equal(result.debate.decision, "continue");
