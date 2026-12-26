@@ -9,12 +9,12 @@ const agents = [
   { id: "s1", role: "supervisor", status: "active" }
 ];
 
-test("team dispatch assigns four distinct active specialist agents in dependency order", () => {
+test("team dispatch creates two bounded challenge rounds using the same four specialists", () => {
   const plan = buildTeamDispatch(agents, "Improve MA Core");
   assert.equal(plan.valid, true);
-  assert.deepEqual(plan.steps.map(step => step.role), ["researcher", "analyst", "worker", "supervisor"]);
-  assert.deepEqual(plan.steps.map(step => step.dependsOn), [[], [1], [1, 2], [1, 2, 3]]);
-  assert.equal(new Set(plan.steps.map(step => step.agentId)).size, 4);
+  assert.deepEqual(plan.steps.map(step => step.role), ["researcher", "analyst", "researcher", "analyst", "worker", "supervisor"]);
+  assert.deepEqual(plan.steps.map(step => step.dependsOn), [[], [1], [1, 2], [1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4, 5]]);
+  assert.deepEqual(plan.steps.map(step => step.agentId), ["r1", "a1", "r1", "a1", "w1", "s1"]);
   assert.equal(verifyTeamDispatch(plan).status, "passed");
 });
 
@@ -30,13 +30,21 @@ test("team dispatch rejects blank or oversized objectives", () => {
   assert.equal(buildTeamDispatch(agents, "x".repeat(5001)).error, "TEAM_OBJECTIVE_INVALID");
 });
 
-test("independent team verifier rejects reused agents and broken dependencies", () => {
+test("independent verifier rejects role substitution and broken dependencies", () => {
   const plan = buildTeamDispatch(agents, "Improve MA Core");
   const unsafe = { ...plan, steps: plan.steps.map((step, index) => ({
-    ...step, agentId: index ? "r1" : step.agentId, dependsOn: index === 1 ? [4] : step.dependsOn
+    ...step,
+    role: index === 2 ? "analyst" : step.role,
+    dependsOn: index === 1 ? [6] : step.dependsOn
   })) };
   const result = verifyTeamDispatch(unsafe);
   assert.equal(result.status, "rejected");
-  assert.ok(result.failures.includes("TEAM_AGENT_REUSED"));
+  assert.ok(result.failures.includes("TEAM_ROLE_ORDER_INVALID"));
   assert.ok(result.failures.includes("TEAM_DEPENDENCY_INVALID"));
+});
+
+test("verifier requires one distinct active identity per specialist role", () => {
+  const plan = buildTeamDispatch(agents, "Improve MA Core");
+  const unsafe = { ...plan, steps: plan.steps.map(step => step.role === "supervisor" ? { ...step, agentId: "r1" } : step) };
+  assert.ok(verifyTeamDispatch(unsafe).failures.includes("TEAM_SPECIALISTS_NOT_DISTINCT"));
 });
