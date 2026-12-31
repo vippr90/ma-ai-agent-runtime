@@ -17,3 +17,9 @@ export class ToolNotFoundError extends MAError {
 export class StepLimitError extends MAError {
   constructor(limit) { super(`Agent exceeded the maximum step count (${limit})`, "STEP_LIMIT", { limit }); }
 }
+
+export class ToolInputValidationError extends MAError {
+  constructor(toolName, reason) {
+    super(`Invalid input for tool "${toolName}": ${reason}`, "TOOL_INPUT_INVALID", { toolName, reason });
+  }
+}
