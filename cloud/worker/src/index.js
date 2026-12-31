@@ -121,6 +121,17 @@ function buildNetwork(config) {
   }
   return network;
 }
+function hasDelegatedTaskAccess(path, method, identity) {
+  if (!identity) return false;
+  if (method === "POST" && (path === "/api/team/dispatch" || path === "/api/team/auto-dispatch")) {
+    return hasScope(identity, "tasks:dispatch");
+  }
+  if (method !== "GET" || !hasScope(identity, "tasks:read")) return false;
+  return path === "/api/tasks"
+    || /^\\/api\\/tasks\\/[0-9a-f-]{36}$/i.test(path)
+    || /^\\/api\\/tasks\\/[0-9a-f-]{36}\\/messages$/i.test(path)
+    || /^\\/api\\/team\\/intelligence\\/[0-9a-f-]{36}$/i.test(path);
+}
 async function recordAgentViolation(env, identity, path) {
   if (!identity?.agentId) return;
   const timestamp = now();
@@ -827,7 +838,7 @@ async function handleApi(request, env) {
     return json({ memory: { id: memoryId, category: category || "general", content, created_at: timestamp } }, 201);
   }
 
-  if (!isAdmin) { await recordAgentViolation(env, identity, path); return json({ error: "Insufficient scope" }, 403); }
+  if (!isAdmin && !hasDelegatedTaskAccess(path, request.method, identity)) { await recordAgentViolation(env, identity, path); return json({ error: "Insufficient scope" }, 403); }
 
   if (path.startsWith("/api/ai/runs/") && request.method === "GET") {
     const runId = path.slice("/api/ai/runs/".length);
