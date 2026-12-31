@@ -45,11 +45,11 @@ export class MAMcpRuntime extends DurableObject {
         });
         const connection = await this.mcp.connectToServer(serverId);
         if (connection.state !== "connected") {
-          return json({ ok: false, state: connection.state, error: "TWILIO_MCP_CONNECT_FAILED", toolCallsExecuted: 0 }, 502);
+          return json({ ok: false, state: connection.state, error: connection.error || "TWILIO_MCP_CONNECT_FAILED", toolCallsExecuted: 0 }, 502);
         }
         const discovery = await this.mcp.discoverIfConnected(serverId, { timeoutMs: 20000 });
         if (!discovery?.success) {
-          return json({ ok: false, state: discovery?.state || "failed", error: "TWILIO_MCP_DISCOVERY_FAILED", toolCallsExecuted: 0 }, 502);
+          return json({ ok: false, state: discovery?.state || "failed", error: discovery?.error || "TWILIO_MCP_DISCOVERY_FAILED", toolCallsExecuted: 0 }, 502);
         }
         const names = this.mcp.listTools({ serverId }).map(tool => tool.name).sort();
         const expected = ["twilio__retrieve", "twilio__search"];
@@ -57,8 +57,9 @@ export class MAMcpRuntime extends DurableObject {
           return json({ ok: false, state: "unexpected_tools", tools: names, toolCallsExecuted: 0 }, 502);
         }
         return json({ ok: true, server: "twilio-docs-mcp", tools: names, toolCallsExecuted: 0, executionEnabled: false });
-      } catch {
-        return json({ ok: false, error: "TWILIO_MCP_SMOKE_TEST_FAILED", toolCallsExecuted: 0 }, 502);
+      } catch (error) {
+        const message = error instanceof Error ? error.message.slice(0, 300) : "TWILIO_MCP_SMOKE_TEST_FAILED";
+        return json({ ok: false, error: message, toolCallsExecuted: 0 }, 502);
       } finally {
         try { await this.mcp.removeServer(serverId); } catch { /* Best-effort cleanup of the temporary probe. */ }
       }
