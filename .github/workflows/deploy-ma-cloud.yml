@@ -97,6 +97,30 @@ jobs:
             "$MCP_REGISTRY_URL")
           printf '%s\n' "$result"
           printf '%s' "$result" | jq -e '(.serverName == "com.twilio/docs") and (.sourceType == "curated-first-party") and (.trustStatus == "unverified" or .trustStatus == "approved" or .trustStatus == "blocked") and (.connectionStatus == "not_connected" or .connectionStatus == "connected" or .connectionStatus == "disabled") and (.executionEnabled == false)'
+      - name: Review and connect first-party Twilio Docs MCP
+        env:
+          MCP_REGISTRY_BASE: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/registry
+          MA_ADMIN_TOKEN: ${{ secrets.MA_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          server_path='com.twilio%2Fdocs/unversioned'
+          review=$(curl --fail-with-body --silent --show-error --max-time 20 \
+            -X POST -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
+            -H 'content-type: application/json' \
+            --data '{"trustStatus":"approved","reason":"First-party vendor documentation reviewed; official Twilio documentation states this endpoint requires no authentication and only searches/retrieves public API documentation. No Twilio account operations are exposed."}' \
+            "$MCP_REGISTRY_BASE/$server_path/review")
+          printf '%s\n' "$review"
+          printf '%s' "$review" | jq -e '.trustStatus == "approved" and .serverName == "com.twilio/docs"'
+          connected=$(curl --fail-with-body --silent --show-error --max-time 45 \
+            -X POST -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
+            -H 'content-type: application/json' \
+            "$MCP_REGISTRY_BASE/$server_path/connect")
+          printf '%s\n' "$connected"
+          printf '%s' "$connected" | jq -e '.state == "ready" and .serverName == "com.twilio/docs" and .executionEnabled == false and (.tools | length == 2) and any(.tools[]; .tool_name == "twilio__search" and .approval_status == "pending") and any(.tools[]; .tool_name == "twilio__retrieve" and .approval_status == "pending")'
+          tools=$(curl --fail-with-body --silent --show-error --max-time 20 \
+            -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
+            "$MCP_REGISTRY_BASE/$server_path/tools")
+          printf '%s' "$tools" | jq -e '.executionEnabled == false and (.tools | length == 2) and all(.tools[]; .approval_status == "pending")'
       - name: Smoke test no-key read-only remote MCP
         env:
           MCP_RUNTIME_TEST_URL: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/runtime/self-test
