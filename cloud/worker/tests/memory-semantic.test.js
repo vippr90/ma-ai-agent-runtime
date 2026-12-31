@@ -48,3 +48,18 @@ test("search falls back to lexical ranking when Workers AI is unavailable", asyn
   assert.equal(result.mode, "lexical_fallback");
   assert.equal(result.memory[0].id, "match");
 });
+
+test("search results never expose stored vectors and malformed vectors use lexical fallback", async () => {
+  const ai = { run: async () => ({ data: [Array(1024).fill(0.1)] }) };
+  const result = await searchMemoryRows({
+    ai, query: "MA Core memory",
+    rows: [
+      { id: "legacy", content: "MA Core memory", embedding_json: null },
+      { id: "bad", content: "MA Core memory malformed", embedding_json: JSON.stringify([1, 2, 3]) }
+    ],
+    limit: 5
+  });
+  assert.ok(result.memory.every(row => !("embedding_json" in row) && !("embedding" in row)));
+  assert.ok(result.memory.some(row => row.id === "legacy" && row.relevance > 0));
+  assert.ok(result.memory.some(row => row.id === "bad" && row.relevance > 0));
+});
