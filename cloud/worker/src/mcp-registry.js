@@ -140,8 +140,8 @@ async function audit(env, eventType, detail) {
 }
 
 /**
- * Private, admin-only metadata catalog. Approval never establishes a connection.
- * Third-party MCP endpoints are stored as untrusted data and are never fetched here.
+ * Private, admin-only MCP catalog and connection governance.
+ * Only explicitly approved servers may be connected; discovered tools remain pending until individually approved.
  */
 export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fetch) {
   if (!isAdmin) return json({ error: "Administrator authorization required" }, 403);
