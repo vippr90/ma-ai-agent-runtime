@@ -2,6 +2,18 @@ const REGISTRY_BASE = "https://registry.modelcontextprotocol.io/v0.1/servers";
 const MAX_SERVER_NAME = 180;
 const MAX_REASON = 500;
 
+// Fixed first-party candidates only. This route never accepts arbitrary URLs.
+const CURATED_SERVERS = Object.freeze({
+  "twilio-docs": Object.freeze({
+    name: "com.twilio/docs",
+    version: "unversioned",
+    title: "Twilio Docs MCP",
+    description: "Anonymous read-only search and retrieval of public Twilio API documentation.",
+    endpoint: "https://mcp.twilio.com/docs",
+    sourceUrl: "https://www.twilio.com/docs/ai/mcp"
+  })
+});
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -162,6 +174,62 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
       servers: (rows.results || []).map(row => ({ ...row, remotes: safeParseRemotes(row.remotes_json), remotes_json: undefined })),
       policy: "discovered metadata is untrusted; admin review required; approved means metadata reviewed only; all entries remain disconnected"
     });
+  }
+
+  if (path === "/api/mcp/registry/import-curated" && request.method === "POST") {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+    if (!body || typeof body.catalogId !== "string" || Object.keys(body).some(key => key !== "catalogId")) {
+      return json({ error: "INVALID_CURATED_CATALOG_ID" }, 400);
+    }
+    const candidate = CURATED_SERVERS[body.catalogId];
+    if (!candidate) return json({ error: "CURATED_SERVER_NOT_FOUND" }, 404);
+    const remotes = [{ type: "streamable-http", endpoint: candidate.endpoint }];
+    const metadata = JSON.stringify({
+      name: candidate.name, version: candidate.version, title: candidate.title,
+      description: candidate.description, remotes
+    });
+    const manifestHash = await sha256(metadata);
+    const timestamp = new Date().toISOString();
+    const previous = await env.DB.prepare("SELECT manifest_hash, connection_status FROM mcp_registry WHERE server_name = ? AND version = ?")
+      .bind(candidate.name, candidate.version).first();
+    const metadataChanged = Boolean(previous && previous.manifest_hash !== manifestHash);
+    try {
+      await env.DB.prepare(
+        "INSERT INTO mcp_registry (server_name, version, title, description, remotes_json, source_url, manifest_hash, trust_status, discovered_at, updated_at, connection_status) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, 'unverified', ?, ?, 'not_connected') " +
+        "ON CONFLICT(server_name, version) DO UPDATE SET " +
+        "title = excluded.title, description = excluded.description, remotes_json = excluded.remotes_json, " +
+        "source_url = excluded.source_url, " +
+        "trust_status = CASE WHEN mcp_registry.manifest_hash <> excluded.manifest_hash THEN 'unverified' ELSE mcp_registry.trust_status END, " +
+        "review_reason = CASE WHEN mcp_registry.manifest_hash <> excluded.manifest_hash THEN NULL ELSE mcp_registry.review_reason END, " +
+        "reviewed_at = CASE WHEN mcp_registry.manifest_hash <> excluded.manifest_hash THEN NULL ELSE mcp_registry.reviewed_at END, " +
+        "connection_status = CASE WHEN mcp_registry.manifest_hash <> excluded.manifest_hash THEN 'disabled' ELSE mcp_registry.connection_status END, " +
+        "manifest_hash = excluded.manifest_hash, updated_at = excluded.updated_at"
+      ).bind(candidate.name, candidate.version, candidate.title, candidate.description, JSON.stringify(remotes), candidate.sourceUrl, manifestHash, timestamp, timestamp).run();
+    } catch {
+      return json({ error: "MCP_REGISTRY_WRITE_FAILED" }, 503);
+    }
+    if (metadataChanged) {
+      const runtimeId = "mcp_" + (await sha256(candidate.name + "@" + candidate.version)).slice(0, 32);
+      if (previous.connection_status === "connected") await callRuntime(env, "/disconnect", { id: runtimeId });
+      await env.DB.prepare("UPDATE mcp_registry_tools SET approval_status = 'pending', updated_at = ? WHERE server_name = ? AND version = ?")
+        .bind(timestamp, candidate.name, candidate.version).run();
+      await saveConnectionState(env, candidate.name, candidate.version, runtimeId, "metadata_changed");
+    }
+    const saved = await env.DB.prepare("SELECT trust_status, connection_status FROM mcp_registry WHERE server_name = ? AND version = ?")
+      .bind(candidate.name, candidate.version).first();
+    await audit(env, "mcp.registry.curated_imported", candidate.name + "@" + candidate.version);
+    return json({
+      serverName: candidate.name,
+      version: candidate.version,
+      sourceType: "curated-first-party",
+      sourceUrl: candidate.sourceUrl,
+      trustStatus: saved?.trust_status || "unverified",
+      connectionStatus: metadataChanged ? "disabled" : (saved?.connection_status || "not_connected"),
+      executionEnabled: false,
+      note: "Imported from a fixed first-party catalog. This does not approve, connect, or execute the MCP server."
+    }, 201);
   }
 
   if (path === "/api/mcp/registry/import" && request.method === "POST") {

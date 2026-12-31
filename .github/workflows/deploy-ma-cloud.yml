@@ -84,6 +84,19 @@ jobs:
             --data '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ma_public_status","arguments":{}}}' \
             "$MCP_URL")
           printf '%s' "$status" | jq -e '.result.content[0].text | fromjson | .access == "anonymous-read-only" and .status == "available"'
+      - name: Import curated first-party Twilio Docs MCP candidate
+        env:
+          MCP_REGISTRY_URL: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/registry/import-curated
+          MA_ADMIN_TOKEN: ${{ secrets.MA_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          result=$(curl --fail-with-body --silent --show-error --max-time 20 \
+            -X POST -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
+            -H 'content-type: application/json' \
+            --data '{"catalogId":"twilio-docs"}' \
+            "$MCP_REGISTRY_URL")
+          printf '%s\\n' "$result"
+          printf '%s' "$result" | jq -e '.serverName == "com.twilio/docs" and .sourceType == "curated-first-party" and (.trustStatus | IN(["unverified","approved","blocked"])) and (.connectionStatus | IN(["not_connected","connected","disabled"])) and .executionEnabled == false'
       - name: Smoke test no-key read-only remote MCP
         env:
           MCP_RUNTIME_TEST_URL: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/runtime/self-test
