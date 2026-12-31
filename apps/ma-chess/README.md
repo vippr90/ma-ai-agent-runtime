@@ -1,31 +1,31 @@
 # MA CHESS
 
-Cloud-first browser chess MVP.
+Cloud-first browser chess MVP with a modular, replaceable visual skin layer.
 
-## Current milestone (0.1.0)
-- Responsive 8×8 chessboard
-- Legal move generation and validation via chess.js
-- Check, checkmate, stalemate and draw detection
-- Castling, en passant and promotion (queen default)
-- Move history, undo, restart and board flip
-- Cloudflare Worker hosting; no local PC runtime required
+## Current milestone
+- Responsive 8×8 chessboard and legal chess play powered by chess.js.
+- Check, checkmate, stalemate, draw detection, castling, en passant and promotion.
+- Move history, undo, restart and board flip.
+- **Skin Engine:** presentation-only layer; does not alter chess rules, pieces' logical identity, game state or move history.
+- **Classic fallback** plus the first standalone pack, **Cyberpunk Neon**.
+- Skin choice is saved locally in the browser; no account or paid storage required.
 
-## Architecture
-- `worker.js`: Cloudflare Worker serving the browser application and health endpoint.
-- Browser chess rules: `chess.js` 1.4.0 loaded as an ES module from esm.sh.
-- UI: lightweight HTML/CSS/JavaScript, responsive for desktop and mobile.
+## Skin architecture
+- `skin-engine.js`: applies a selected pack and restores Classic when a pack is unavailable.
+- `skin-packs/cyberpunk/manifest.json`: pack identity and compatibility metadata.
+- `skin-packs/cyberpunk/skin.css`: board/panel colors, neon accents and interaction states.
+- `skin-packs/cyberpunk/pieces.svg`: 12 original vector piece symbols (six types × two sides).
+- The Worker serves the skin engine and pack assets on separate routes. A pack can be removed or replaced independently of the chess core.
 
-## Run
-Deploy `worker.js` as an ES module Worker with compatibility date `2026-12-31`.
-- `/` — game
-- `/api/health` — JSON health check
+## Routes
+- `/` — chess game and skin selector.
+- `/api/health` — service health.
+- `/skin-engine.js` — isolated skin manager.
+- `/skins/cyberpunk/skin.css` — Cyberpunk theme styles.
+- `/skins/cyberpunk/pieces.svg` — Cyberpunk vector pieces.
 
-## Roadmap
-1. Stockfish WebAssembly opponent and difficulty controls.
-2. Analysis panel with evaluation and best-move explanation.
-3. Opening lessons and endgame practice.
-4. PGN import/export and persistent game library.
-5. Online multiplayer only after a free-tier and security review.
+## Add another skin
+Create a folder under `skin-packs/<id>/` with a manifest, CSS and optional SVG sprite. Register its ID and stylesheet in `skin-engine.js`, add a Worker asset route, and add its option to the selector. The chess rules and game state do not need to change.
 
-## License and attribution
-The application code in this folder is MIT-licensed. Chess rules are provided by [chess.js](https://github.com/jhlywa/chess.js), BSD-2-Clause. The app loads that library from esm.sh at runtime. Stockfish is not included in this milestone.
+## Runtime dependency
+Chess rules are provided by [chess.js](https://github.com/jhlywa/chess.js), BSD-2-Clause, loaded from esm.sh at runtime. The MA CHESS skin engine and Cyberpunk Neon art are original project assets under MIT. No paid APIs, storage or services are required for this milestone.
