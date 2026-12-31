@@ -22,8 +22,8 @@ const portal=mesh(world,new T.TorusGeometry(2.1,.18,16,64),silver,0,2.6,-8.8);po
 const portalGlow=new T.PointLight(0x9b64ff,120,18);portalGlow.position.set(0,2.4,-8);world.add(portalGlow);
 for(let i=0;i<36;i++){const a=i/36*Math.PI*2,r=10.8+(i%3)*.45;const h=1.2+(i*7%6)*.55;const rock=mesh(world,new T.ConeGeometry(.3,h,5),i%2?obs:violet,Math.cos(a)*r,h/2-.6,Math.sin(a)*r);rock.rotation.z=(i%2?.12:-.1)}
 const models={
-w:{k:'/asset/zeus.glb',q:'/asset/hera.glb',b:'/asset/athena.glb',n:'https://cdn.3dassets.dev/assets/21440/v1/model.glb',r:'/asset/poseidon.glb',p:'/asset/ares.glb'},
-b:{k:'/asset/hades.glb',q:'/asset/persephone.glb',b:'/asset/hecate.glb',n:'https://cdn.3dassets.dev/assets/21440/v1/model.glb',r:'/asset/hypnos.glb',p:'/asset/nemesis.glb'}
+w:{k:'/asset/zeus.glb',q:'/asset/hera.glb',b:'/asset/athena.glb',n:'/asset/hermes.glb',r:'/asset/poseidon.glb',p:'/asset/ares.glb'},
+b:{k:'/asset/hades.glb',q:'/asset/persephone.glb',b:'/asset/hecate.glb',n:'/asset/thanatos.glb',r:'/asset/hypnos.glb',p:'/asset/nemesis.glb'}
 };
 const names={w:{k:'Zeus',q:'Hera',b:'Athena',n:'Hermes',r:'Poseidon',p:'Ares'},b:{k:'Hades',q:'Persephone',b:'Hecate',n:'Thanatos',r:'Hypnos',p:'Nemesis'}};
 const loader=new GLTFLoader(),templates={w:{},b:{}},loadList=[];for(const side of ['w','b'])for(const type of ['k','q','b','n','r','p'])loadList.push({side,type,url:models[side][type]});
