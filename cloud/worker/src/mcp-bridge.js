@@ -59,6 +59,30 @@ const TOOLS = Object.freeze([
   }
 ]);
 
+async function readBodyLimited(request) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 function response(data, status = 200, protocolVersion) {
   const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
   if (protocolVersion) headers["MCP-Protocol-Version"] = protocolVersion;
@@ -143,9 +167,9 @@ export async function handleMcpBridge(request, env, { authenticateAgent, hasScop
   }
 
   const declaredLength = Number(request.headers.get("content-length") || 0);
-  if (declaredLength > MAX_BODY_BYTES) return response({ error: "Request body too large" }, 413);
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return response({ error: "Request body too large" }, 413);
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) return response({ error: "Request body too large" }, 413);
+  const raw = await readBodyLimited(request);
+  if (raw === null) return response({ error: "Request body too large" }, 413);
 
   let message;
   try { message = JSON.parse(raw); }
