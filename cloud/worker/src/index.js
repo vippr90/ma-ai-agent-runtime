@@ -17,6 +17,7 @@ import { evaluateTeamIntelligence } from "./team-intelligence.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
 import { insertTaskOnce, readIdempotencyKey } from "./idempotency.js";
+import { AGENT_ROLE_SCOPES, CREDENTIAL_SCOPES, resolveAgentScopes } from "../../../src/agent-security.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -42,13 +43,6 @@ const PROVIDER_CATALOG = Object.freeze({
   gemini:     { type: "gemini", baseUrl: "https://generativelanguage.googleapis.com", key: "GEMINI_API_KEY" }
 });
 const SAFE_ERROR = "Provider request failed";
-const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"]);
-const AGENT_ROLES = Object.freeze({
-  supervisor: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"],
-  researcher: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"],
-  analyst: ["ai:consult", "tools:invoke", "skills:run", "memory:read"],
-  worker: ["ai:consult", "tools:invoke", "skills:run"]
-});
 const ROLE_DEFAULT_LIMITS = Object.freeze({ supervisor: 100, researcher: 60, analyst: 40, worker: 20 });
 
 function constantTimeEqual(a, b) {
@@ -77,7 +71,7 @@ async function authenticateAgent(request, env) {
   if (!constantTimeEqual(suppliedHash, row.token_hash)) return null;
   await env.DB.prepare("UPDATE agent_credentials SET last_used_at = ? WHERE id = ?").bind(now(), credentialId).run();
   let scopes = [];
-  try { scopes = JSON.parse(row.scopes_json); } catch { return null; }
+  try { scopes = resolveAgentScopes(row.role, JSON.parse(row.scopes_json)); } catch { return null; }
   return { id: row.id, agentId: row.agent_id, role: row.role, scopes };
 }
 function hasScope(identity, scope) {
@@ -148,7 +142,7 @@ const ROLE_SYSTEM = Object.freeze({
   worker: "You are MA Worker. Execute the assigned bounded task precisely and return a concrete deliverable."
 });
 export async function buildMemoryContext(env, role, query) {
-  if (!AGENT_ROLES[role]?.includes("memory:read") || !env?.DB || typeof query !== "string") return "";
+  if (!AGENT_ROLE_SCOPES[role]?.includes("memory:read") || !env?.DB || typeof query !== "string") return "";
   const rawQuery = query.trim().slice(0, 200);
   const terms = [...new Set(rawQuery.toLocaleLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])].slice(0, 8);
   if (!terms.length) return "";
@@ -478,7 +472,7 @@ async function handleApi(request, env) {
     if (!agent) return json({ error: "Register an agent before issuing credentials" }, 400);
     if (agent.status !== "active") return json({ error: "Credentials can only be issued to active agents" }, 409);
     const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 80) : agent.name;
-    const allowedScopes = AGENT_ROLES[agent.role] || [];
+    const allowedScopes = AGENT_ROLE_SCOPES[agent.role] || [];
     const scopes = Array.isArray(body.scopes) ? [...new Set(body.scopes)] : allowedScopes;
     const expiresInDays = Number.isInteger(body.expiresInDays) ? body.expiresInDays : 30;
     if (!scopes.length || scopes.length > CREDENTIAL_SCOPES.length || scopes.some(scope => !allowedScopes.includes(scope))) {
@@ -518,17 +512,17 @@ async function handleApi(request, env) {
     const role = typeof body.role === "string" ? body.role : "";
     const dailyLimit = Number.isInteger(body.dailyLimit) ? body.dailyLimit : ROLE_DEFAULT_LIMITS[role];
     if (!name) return json({ error: "An agent name is required" }, 400);
-    if (!Object.hasOwn(AGENT_ROLES, role)) return json({ error: "Unsupported agent role" }, 400);
+    if (!Object.hasOwn(AGENT_ROLE_SCOPES, role)) return json({ error: "Unsupported agent role" }, 400);
     if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 200) return json({ error: "dailyLimit must be between 1 and 200 requests" }, 400);
     const agentId = id(), timestamp = now();
     await env.DB.prepare("INSERT INTO agents (id, name, role, status, daily_limit, created_at, updated_at, suspension_reason) VALUES (?, ?, ?, 'active', ?, ?, ?, NULL)")
       .bind(agentId, name, role, dailyLimit, timestamp, timestamp).run();
     await recordEvent(env, "agent.registered", agentId + ":" + role);
-    return json({ agent: { id: agentId, name, role, status: "active", dailyLimit, scopes: AGENT_ROLES[role], createdAt: timestamp } }, 201);
+    return json({ agent: { id: agentId, name, role, status: "active", dailyLimit, scopes: AGENT_ROLE_SCOPES[role], createdAt: timestamp } }, 201);
   }
   if (path === "/api/agents" && request.method === "GET") {
     const result = await env.DB.prepare("SELECT id, name, role, status, daily_limit, created_at, updated_at, suspension_reason FROM agents ORDER BY created_at DESC LIMIT 100").all();
-    return json({ agents: (result.results || []).map(row => ({ id: row.id, name: row.name, role: row.role, status: row.status, dailyLimit: row.daily_limit, createdAt: row.created_at, updatedAt: row.updated_at, suspensionReason: row.suspension_reason, scopes: AGENT_ROLES[row.role] || [] })) });
+    return json({ agents: (result.results || []).map(row => ({ id: row.id, name: row.name, role: row.role, status: row.status, dailyLimit: row.daily_limit, createdAt: row.created_at, updatedAt: row.updated_at, suspensionReason: row.suspension_reason, scopes: AGENT_ROLE_SCOPES[row.role] || [] })) });
   }
   if (path.startsWith("/api/agents/") && request.method === "PATCH") {
     const agentId = path.slice("/api/agents/".length);

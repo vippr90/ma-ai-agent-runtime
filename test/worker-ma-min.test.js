@@ -285,6 +285,21 @@ test("Memory endpoints enforce role-bound read and write scopes", async () => {
   assert.equal(db.securityEvents.length, 3);
 });
 
+test("Persisted credential scopes cannot exceed the agent role ceiling", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  const agent = await registerAgent(env, "tampered-worker", "worker");
+  const created = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id }), env);
+  assert.equal(created.status, 201);
+  const { token } = await created.json();
+
+  // Simulate an over-privileged D1 row caused by corruption or an unsafe manual edit.
+  db.credentials[0].scopes_json = JSON.stringify(["ai:consult", "tools:invoke", "skills:run", "memory:read", "memory:write", "admin:*"]);
+  const response = await worker.fetch(new Request("https://ma.example/api/memory", {
+    headers: { authorization: "Bearer " + token }
+  }), env);
+  assert.equal(response.status, 403);
+});
+
 test("Agent credential is restricted to granted scopes and cannot access admin routes", async () => {
   const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db, AI: { async run(model) { return { response: model }; } } };
   const agent = await registerAgent(env, "consult-only", "worker");
