@@ -128,9 +128,9 @@ function hasDelegatedTaskAccess(path, method, identity) {
   }
   if (method !== "GET" || !hasScope(identity, "tasks:read")) return false;
   return path === "/api/tasks"
-    || /^\\/api\\/tasks\\/[0-9a-f-]{36}$/i.test(path)
-    || /^\\/api\\/tasks\\/[0-9a-f-]{36}\\/messages$/i.test(path)
-    || /^\\/api\\/team\\/intelligence\\/[0-9a-f-]{36}$/i.test(path);
+    || /^\/api\/tasks\/[0-9a-f-]{36}$/i.test(path)
+    || /^\/api\/tasks\/[0-9a-f-]{36}\/messages$/i.test(path)
+    || /^\/api\/team\/intelligence\/[0-9a-f-]{36}$/i.test(path);
 }
 async function recordAgentViolation(env, identity, path) {
   if (!identity?.agentId) return;
