@@ -40,11 +40,18 @@ export class AIProviderClient {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
       if (this.type === "cloudflare-workers-ai") {
-        const result = await this.ai.run(this.model, {
+        const inputs = {
           messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
           temperature,
           max_tokens: maxTokens
-        });
+        };
+        // GLM-4.7-Flash enables extended reasoning by default. In bounded
+        // orchestration steps that can consume the output budget before
+        // producing answer content, so request concise non-thinking mode.
+        if (this.model === "@cf/zai-org/glm-4.7-flash") {
+          inputs.chat_template_kwargs = { enable_thinking: false };
+        }
+        const result = await this.ai.run(this.model, inputs);
         const text = this.#extract(result);
         if (!text) throw new Error("Provider " + this.id + " returned no text content");
         return Object.freeze({ provider: this.id, model: this.model, text, usage: result?.usage ?? null });
