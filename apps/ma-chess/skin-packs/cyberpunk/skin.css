@@ -1,0 +1,40 @@
+/* Cyberpunk Neon — presentation-only tokens. The chess core remains untouched. */
+:root[data-skin="cyberpunk"] {
+  color-scheme: dark;
+  --bg:#050914; --panel:#0b1426; --muted:#91a9c5; --gold:#ff3bd4;
+  --light:#17344b; --dark:#080f20; --line:#1c6c89;
+}
+:root[data-skin="cyberpunk"] body {
+  background:
+    radial-gradient(ellipse at 50% -10%,#163e62 0,transparent 48%),
+    repeating-linear-gradient(0deg,#00e5ff08 0 1px,transparent 1px 5px),
+    #050914;
+}
+:root[data-skin="cyberpunk"] .board-wrap,
+:root[data-skin="cyberpunk"] .panel {
+  background:linear-gradient(145deg,#0c1b30,#080e1d);
+  border-color:#167c9d;
+  box-shadow:0 0 0 1px #00d9ff20,0 0 28px #00c8ff18,0 18px 55px #0009;
+}
+:root[data-skin="cyberpunk"] .square.light {
+  background:linear-gradient(135deg,#1d5068,#12334a);
+}
+:root[data-skin="cyberpunk"] .square.dark {
+  background:linear-gradient(135deg,#080e20,#10152b);
+}
+:root[data-skin="cyberpunk"] .square.selected {
+  background:#a42a9a!important;
+  box-shadow:inset 0 0 0 3px #ff56dc,inset 0 0 22px #ff2fc966;
+}
+:root[data-skin="cyberpunk"] .square.last:after {background:#00e5ff35}
+:root[data-skin="cyberpunk"] .square.legal:before {background:#00f0c899;box-shadow:0 0 12px #00f0c8}
+:root[data-skin="cyberpunk"] .square.capture:before {border-color:#ff4fc9;box-shadow:0 0 12px #ff4fc9}
+:root[data-skin="cyberpunk"] .piece-art {
+  width:82%;height:82%;z-index:1;overflow:visible;
+  filter:drop-shadow(0 0 5px #00e5ff99) drop-shadow(0 2px 2px #000);
+}
+:root[data-skin="cyberpunk"] .square:nth-child(8n+1) .coord {color:#7df5ff}
+:root[data-skin="cyberpunk"] .status {background:#071322;border-color:#17617a;color:#c8faff}
+:root[data-skin="cyberpunk"] button.action {background:#10283b;border-color:#1c7895}
+:root[data-skin="cyberpunk"] button.action.primary {background:#ff3bd4;border-color:#ff3bd4;color:#17071b}
+:root[data-skin="cyberpunk"] .brand span {color:#00e5ff;text-shadow:0 0 12px #00d9ff88}
