@@ -27,7 +27,51 @@ b:{k:'/asset/hades.glb',q:'/asset/persephone.glb',b:'/asset/hecate.glb',n:'/asse
 };
 const names={w:{k:'Zeus',q:'Hera',b:'Athena',n:'Hermes',r:'Poseidon',p:'Ares'},b:{k:'Hades',q:'Persephone',b:'Hecate',n:'Thanatos',r:'Hypnos',p:'Nemesis'}};
 const loader=new GLTFLoader(),templates={w:{},b:{}},loadList=[];for(const side of ['w','b'])for(const type of ['k','q','b','n','r','p'])loadList.push({side,type,url:models[side][type]});
-function fallback(type,side){const g=new T.Group(),dark=side==='w'?mat(0xe8ddc4,.35,.35):mat(0x292237,.6,.3),trim=side==='w'?gold:silver;mesh(g,new T.CylinderGeometry(.22,.3,.18,18),trim,0,.09,0);mesh(g,new T.CylinderGeometry(.15,.22,.42,16),dark,0,.38,0);mesh(g,new T.SphereGeometry(.16,16,12),dark,0,.69,0);if(type==='k'){mesh(g,new T.BoxGeometry(.07,.35,.07),trim,0,1.0,0);mesh(g,new T.BoxGeometry(.3,.07,.07),trim,0,1.1,0)}else if(type==='q'){mesh(g,new T.ConeGeometry(.23,.34,8),trim,0,.95,0)}else if(type==='b'){mesh(g,new T.ConeGeometry(.12,.32,8),trim,0,.96,0)}else if(type==='n'){const head=mesh(g,new T.SphereGeometry(.23,24,18),dark,0,1.02,.10);head.scale.set(.72,1.08,1.28);const muzzle=mesh(g,new T.SphereGeometry(.15,20,14),dark,0,.91,.34);muzzle.scale.set(.82,.72,1.15);const neck=mesh(g,new T.CylinderGeometry(.13,.24,.48,18),dark,0,.78,-.12);neck.rotation.x=-.32;neck.rotation.z=-.12;for(let i=0;i<3;i++){const mane=mesh(g,new T.SphereGeometry(.095,14,10),trim,-.12,.99-i*.12,-.12-i*.09);mane.scale.set(.8,1.25,1.35)}for(const x of [-.105,.105]){const ear=mesh(g,new T.ConeGeometry(.055,.24,12),dark,x,1.29,-.02);ear.rotation.z=x<0?-.18:.18;const eye=mesh(g,new T.SphereGeometry(.035,12,10),trim,x*1.55,1.06,.25)} }else if(type==='r'){mesh(g,new T.CylinderGeometry(.28,.28,.16,8),trim,0,.9,0);for(let i=0;i<4;i++)mesh(g,new T.BoxGeometry(.1,.22,.1),trim,(i%2-.5)*.35,1.08,(Math.floor(i/2)-.5)*.35)}else{mesh(g,new T.SphereGeometry(.13,12,10),trim,0,.91,0)}return g}
+function fallback(type,side){const g=new T.Group(),dark=side==='w'?mat(0xe8ddc4,.35,.35):mat(0x292237,.6,.3),trim=side==='w'?gold:silver;mesh(g,new T.CylinderGeometry(.22,.3,.18,18),trim,0,.09,0);mesh(g,new T.CylinderGeometry(.15,.22,.42,16),dark,0,.38,0);mesh(g,new T.SphereGeometry(.16,16,12),dark,0,.69,0);if(type==='k'){mesh(g,new T.BoxGeometry(.07,.35,.07),trim,0,1.0,0);mesh(g,new T.BoxGeometry(.3,.07,.07),trim,0,1.1,0)}else if(type==='q'){mesh(g,new T.ConeGeometry(.23,.34,8),trim,0,.95,0)}else if(type==='b'){mesh(g,new T.ConeGeometry(.12,.32,8),trim,0,.96,0)}else if(type==='n'){
+const sculpt=side==='w'?mat(0xf0e7d3,.22,.3):mat(0x171522,.72,.24);
+const armor=side==='w'?mat(0xb68a42,.82,.22):mat(0x9298b0,.86,.2);
+const shadow=side==='w'?mat(0x9c8767,.28,.42):mat(0x080a12,.55,.3);
+const eyeMat=side==='w'?mat(0x4b2517,.25,.18,0x9b5b22,.25):mat(0xb6d5ff,.35,.16,0x536eff,1.8);
+const smooth=(x,y,z,sx,sy,sz,m= sculpt)=>{const o=mesh(g,new T.SphereGeometry(1,32,24),m,x,y,z);o.scale.set(sx,sy,sz);return o};
+const tube=(pts,r,m,segments=32)=>{const c=new T.CatmullRomCurve3(pts.map(p=>new T.Vector3(...p)));return mesh(g,new T.TubeGeometry(c,segments,r,10,false),m,0,0,0)};
+smooth(0,.55,-.12,.28,.34,.3,sculpt);
+const neck=smooth(0,.79,-.12,.205,.39,.24,sculpt);neck.rotation.x=-.48;neck.rotation.z=.08;
+const skull=smooth(0,1.12,.035,.205,.255,.29,sculpt);skull.rotation.x=-.12;
+smooth(0,.96,.245,.155,.16,.23,sculpt);
+const muzzle=smooth(0,.91,.39,.145,.115,.18,sculpt);muzzle.rotation.x=.12;
+smooth(0,.835,.37,.115,.045,.12,shadow);
+for(const x of [-1,1]){
+const cheek=smooth(x*.145,.99,.16,.075,.145,.12,sculpt);cheek.rotation.z=x*.18;
+const eyeSocket=smooth(x*.174,1.145,.19,.055,.052,.035,shadow);
+smooth(x*.194,1.15,.218,.027,.027,.018,eyeMat);
+smooth(x*.194,1.15,.235,.009,.009,.006,armor);
+const nostril=smooth(x*.102,.925,.535,.022,.035,.012,shadow);nostril.rotation.z=x*.3;
+const ear=smooth(x*.105,1.39,-.005,.065,.16,.065,sculpt);ear.rotation.z=-x*.2;
+const earInner=smooth(x*.108,1.405,.045,.027,.095,.012,shadow);earInner.rotation.z=-x*.2;
+const cheekGuard=smooth(x*.19,.97,.11,.085,.12,.045,armor);cheekGuard.rotation.z=x*.22;
+tube([[x*.19,1.08,.18],[x*.22,1.02,.25],[x*.19,.91,.34],[x*.13,.86,.46]],.018,armor,20);
+tube([[x*.19,1.20,.16],[x*.22,1.24,.08],[x*.18,1.28,-.04]],.014,armor,16);
+}
+tube([[-.18,1.23,.04],[-.12,1.34,.12],[0,1.38,.16],[.12,1.34,.12],[.18,1.23,.04]],.022,armor,28);
+tube([[0,1.33,.13],[0,1.48,.02],[0,1.57,-.1]],.035,armor,20);
+for(let i=0;i<9;i++){
+const z=-.27+i*.055,y=1.18-i*.052;
+const tuft=smooth(-.19,y,z,.07,.105,.12,i%3===0?armor:sculpt);tuft.rotation.z=-.35;
+const tuft2=smooth(.19,y,z,.07,.105,.12,i%3===0?armor:sculpt);tuft2.rotation.z=.35;
+}
+for(let i=0;i<5;i++){
+const z=-.27-i*.025,y=.99-i*.07;
+tube([[-.13,y,z],[-.2,y-.08,z-.06],[-.16,y-.17,z-.13]],.027,i%2?sculpt:armor,16);
+tube([[.13,y,z],[.2,y-.08,z-.06],[.16,y-.17,z-.13]],.027,i%2?sculpt:armor,16);
+}
+const forehead=smooth(0,1.27,.22,.075,.105,.045,armor);
+forehead.rotation.x=-.3;
+const crest=smooth(0,1.43,.015,.045,.13,.045,armor);crest.rotation.z=.18;
+smooth(0,1.55,-.08,.035,.09,.035,side==='w'?gold:silver);
+const collar=smooth(0,.69,-.17,.245,.095,.24,armor);
+collar.rotation.x=-.25;
+tube([[-.22,.68,-.2],[-.18,.58,-.34],[0,.54,-.38],[.18,.58,-.34],[.22,.68,-.2]],.024,armor,28);
+}}else if(type==='r'){mesh(g,new T.CylinderGeometry(.28,.28,.16,8),trim,0,.9,0);for(let i=0;i<4;i++)mesh(g,new T.BoxGeometry(.1,.22,.1),trim,(i%2-.5)*.35,1.08,(Math.floor(i/2)-.5)*.35)}else{mesh(g,new T.SphereGeometry(.13,12,10),trim,0,.91,0)}return g}
 function normalizeModel(obj,targetHeight=.88){const box=new T.Box3().setFromObject(obj),size=new T.Vector3();box.getSize(size);const scale=targetHeight/Math.max(size.y,.001);obj.scale.setScalar(scale);const b2=new T.Box3().setFromObject(obj);obj.position.y-=b2.min.y-.12;obj.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;if(o.material){o.material.side=T.DoubleSide}}});return obj}
 let loaded=0;const loadText=document.querySelector('#loadtext'),progress=document.querySelector('#progress');
 await Promise.all(loadList.map(async item=>{try{if(item.type==='n'){templates[item.side][item.type]=fallback('n',item.side)}else{const gltf=await loader.loadAsync(item.url);const candidate=normalizeModel(gltf.scene);let meshCount=0;candidate.traverse(o=>{if(o.isMesh)meshCount++});templates[item.side][item.type]=meshCount?candidate:fallback(item.type,item.side)}}catch(err){templates[item.side][item.type]=fallback(item.type,item.side)}finally{loaded++;progress.style.width=(loaded/12*100)+'%';loadText.textContent='Đã nạp '+loaded+'/12 nhân vật · '+(item.side==='w'?'Olympus':'Underworld')+' / '+names[item.side][item.type]}}));
