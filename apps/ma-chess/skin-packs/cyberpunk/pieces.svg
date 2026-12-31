@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#d9ffff"/><stop offset=".38" stop-color="#39eaff"/><stop offset="1" stop-color="#0875a8"/></linearGradient>
+ <linearGradient id="pink" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff0fc"/><stop offset=".4" stop-color="#ff65d9"/><stop offset="1" stop-color="#9c176f"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<!-- White/cyan faction -->
+<symbol id="wk" viewBox="0 0 100 100"><g fill="url(#cyan)" stroke="#d7ffff" stroke-width="3" filter="url(#glow)"><path d="M44 8h12v13h13v11H56v9h24l8 48H12l8-48h24v-9H31V21h13z"/><path d="M8 91h84v6H8z"/></g><path d="M50 4v17M42 12h16" stroke="#fff" stroke-width="4"/></symbol>
+<symbol id="wq" viewBox="0 0 100 100"><g fill="url(#cyan)" stroke="#d7ffff" stroke-width="3" filter="url(#glow)"><path d="M12 31l18 12 20-25 20 25 18-12-9 48H21zM17 84h66v9H17z"/><circle cx="12" cy="23" r="7"/><circle cx="50" cy="12" r="7"/><circle cx="88" cy="23" r="7"/></g></symbol>
+<symbol id="wr" viewBox="0 0 100 100"><g fill="url(#cyan)" stroke="#d7ffff" stroke-width="3" filter="url(#glow)"><path d="M15 12h15v15h13V12h15v15h13V12h14v28l-8 9v34H23V49l-8-9zM16 85h68v9H16z"/></g></symbol>
+<symbol id="wb" viewBox="0 0 100 100"><g fill="url(#cyan)" stroke="#d7ffff" stroke-width="3" filter="url(#glow)"><path d="M50 8c18 18 27 31 20 47l-7 9H37l-7-9C23 39 32 26 50 8zM30 69h40l8 17H22zM16 89h68v7H16z"/></g><path d="M36 44l28-20" stroke="#fff" stroke-width="5"/></symbol>
+<symbol id="wn" viewBox="0 0 100 100"><g fill="url(#cyan)" stroke="#d7ffff" stroke-width="3" filter="url(#glow)"><path d="M20 83c2-17 3-31 15-43L27 19l20 8 12-13 7 22 14 12-5 35zM14 87h73v9H14z"/><path d="M61 34l12 3-8 8z" fill="#071322"/></g></symbol>
+<symbol id="wp" viewBox="0 0 100 100"><g fill="url(#cyan)" stroke="#d7ffff" stroke-width="3" filter="url(#glow)"><circle cx="50" cy="25" r="14"/><path d="M32 46c10-8 26-8 36 0l9 36H23zM17 86h66v9H17z"/></g></symbol>
+<!-- Black/magenta faction -->
+<symbol id="bk" viewBox="0 0 100 100"><g fill="url(#pink)" stroke="#ffe2f7" stroke-width="3" filter="url(#glow)"><path d="M44 8h12v13h13v11H56v9h24l8 48H12l8-48h24v-9H31V21h13z"/><path d="M8 91h84v6H8z"/></g><path d="M50 4v17M42 12h16" stroke="#fff" stroke-width="4"/></symbol>
+<symbol id="bq" viewBox="0 0 100 100"><g fill="url(#pink)" stroke="#ffe2f7" stroke-width="3" filter="url(#glow)"><path d="M12 31l18 12 20-25 20 25 18-12-9 48H21zM17 84h66v9H17z"/><circle cx="12" cy="23" r="7"/><circle cx="50" cy="12" r="7"/><circle cx="88" cy="23" r="7"/></g></symbol>
+<symbol id="br" viewBox="0 0 100 100"><g fill="url(#pink)" stroke="#ffe2f7" stroke-width="3" filter="url(#glow)"><path d="M15 12h15v15h13V12h15v15h13V12h14v28l-8 9v34H23V49l-8-9zM16 85h68v9H16z"/></g></symbol>
+<symbol id="bb" viewBox="0 0 100 100"><g fill="url(#pink)" stroke="#ffe2f7" stroke-width="3" filter="url(#glow)"><path d="M50 8c18 18 27 31 20 47l-7 9H37l-7-9C23 39 32 26 50 8zM30 69h40l8 17H22zM16 89h68v7H16z"/></g><path d="M36 44l28-20" stroke="#fff" stroke-width="5"/></symbol>
+<symbol id="bn" viewBox="0 0 100 100"><g fill="url(#pink)" stroke="#ffe2f7" stroke-width="3" filter="url(#glow)"><path d="M20 83c2-17 3-31 15-43L27 19l20 8 12-13 7 22 14 12-5 35zM14 87h73v9H14z"/><path d="M61 34l12 3-8 8z" fill="#17071b"/></g></symbol>
+<symbol id="bp" viewBox="0 0 100 100"><g fill="url(#pink)" stroke="#ffe2f7" stroke-width="3" filter="url(#glow)"><circle cx="50" cy="25" r="14"/><path d="M32 46c10-8 26-8 36 0l9 36H23zM17 86h66v9H17z"/></g></symbol>
+</svg>
