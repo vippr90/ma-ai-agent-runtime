@@ -17,6 +17,7 @@ import { evaluateTeamIntelligence } from "./team-intelligence.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
 import { insertTaskOnce, readIdempotencyKey } from "./idempotency.js";
+import { AGENT_ROLE_SCOPES, CREDENTIAL_SCOPES, resolveAgentScopes } from "../../../src/agent-security.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -42,13 +43,6 @@ const PROVIDER_CATALOG = Object.freeze({
   gemini:     { type: "gemini", baseUrl: "https://generativelanguage.googleapis.com", key: "GEMINI_API_KEY" }
 });
 const SAFE_ERROR = "Provider request failed";
-const CREDENTIAL_SCOPES = Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"]);
-const AGENT_ROLES = Object.freeze({
-  supervisor: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"],
-  researcher: ["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"],
-  analyst: ["ai:consult", "tools:invoke", "skills:run", "memory:read"],
-  worker: ["ai:consult", "tools:invoke", "skills:run"]
-});
 const ROLE_DEFAULT_LIMITS = Object.freeze({ supervisor: 100, researcher: 60, analyst: 40, worker: 20 });
 
 function constantTimeEqual(a, b) {
@@ -77,7 +71,7 @@ async function authenticateAgent(request, env) {
   if (!constantTimeEqual(suppliedHash, row.token_hash)) return null;
   await env.DB.prepare("UPDATE agent_credentials SET last_used_at = ? WHERE id = ?").bind(now(), credentialId).run();
   let scopes = [];
-  try { scopes = JSON.parse(row.scopes_json); } catch { return null; }
+  try { scopes = resolveAgentScopes(row.role, JSON.parse(row.scopes_json)); } catch { return null; }
   return { id: row.id, agentId: row.agent_id, role: row.role, scopes };
 }
 function hasScope(identity, scope) {
@@ -148,7 +142,7 @@ const ROLE_SYSTEM = Object.freeze({
   worker: "You are MA Worker. Execute the assigned bounded task precisely and return a concrete deliverable."
 });
 export async function buildMemoryContext(env, role, query) {
-  if (!AGENT_ROLES[role]?.includes("memory:read") || !env?.DB || typeof query !== "string") return "";
+  if (!AGENT_ROLE_SCOPES[role]?.includes("memory:read") || !env?.DB || typeof query !== "string") return "";
   const rawQuery = query.trim().slice(0, 200);
   const terms = [...new Set(rawQuery.toLocaleLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])].slice(0, 8);
   if (!terms.length) return "";
