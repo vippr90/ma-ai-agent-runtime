@@ -135,3 +135,23 @@ test("Cloudflare Workers AI adapter supports text blocks and legacy response sha
   });
   assert.equal((await legacy.complete({ prompt: "test" })).text, "legacy answer");
 });
+test("GLM-4.7-Flash disables extended thinking for bounded team steps", async () => {
+  let observed;
+  const client = new AIProviderClient({
+    id: "glm-test", type: "cloudflare-workers-ai", model: "@cf/zai-org/glm-4.7-flash",
+    ai: { run: async (model, inputs) => { observed = { model, inputs }; return { choices: [{ message: { content: "concise answer" } }] }; } }
+  });
+  assert.equal((await client.complete({ prompt: "test", maxTokens: 128 })).text, "concise answer");
+  assert.deepEqual(observed.inputs.chat_template_kwargs, { enable_thinking: false });
+  assert.equal(observed.inputs.max_tokens, 128);
+});
+
+test("Other Workers AI models retain their default reasoning settings", async () => {
+  let observed;
+  const client = new AIProviderClient({
+    id: "gemma-test", type: "cloudflare-workers-ai", model: "@cf/google/gemma-4-26b-a4b-it",
+    ai: { run: async (_model, inputs) => { observed = inputs; return { choices: [{ message: { content: "answer" } }] }; } }
+  });
+  await client.complete({ prompt: "test" });
+  assert.equal(Object.hasOwn(observed, "chat_template_kwargs"), false);
+});
