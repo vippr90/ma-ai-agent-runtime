@@ -18,7 +18,7 @@ import { handleMcpBridge } from "./mcp-bridge.js";
 import { mcpSetupPage } from "./mcp-setup.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
-import { insertTaskOnce, readIdempotencyKey } from "./idempotency.js";
+import { insertTaskWithStepsOnce, readIdempotencyKey } from "./idempotency.js";
 import { AGENT_ROLE_SCOPES, CREDENTIAL_SCOPES, resolveAgentScopes } from "../../../src/agent-security.js";
 export { MAChatRoom } from "./chat-room.js";
 
@@ -906,21 +906,16 @@ async function handleApi(request, env) {
     const timestamp = now(), taskId = id();
     const taskTitle = title || "MA Multi-AI Team Task";
     const payloadJson = JSON.stringify({ endpoint: path, objective, title: taskTitle, description, config: checkedConfig.config });
-    const insertion = await insertTaskOnce(env, {
+    const insertion = await insertTaskWithStepsOnce(env, {
       id: taskId, title: taskTitle, description, timestamp, orchestrated: 1,
       configJson: JSON.stringify(checkedConfig.config),
       idempotencyKey: idempotency.key, payloadJson
-    });
+    }, team.steps);
     if (insertion.conflict) return json({ error: "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD", taskId: insertion.task.id }, 409);
     if (insertion.replayed) return json({
       task: { id: insertion.task.id, title: insertion.task.title, status: insertion.task.status, replayed: true },
       replayed: true, execution: "existing_task"
     }, 200);
-    for (let index = 0; index < team.steps.length; index++) {
-      const step = team.steps[index];
-      await env.DB.prepare("INSERT INTO task_steps (id, task_id, sequence_no, agent_id, instruction, depends_on_json, status, attempts, output_json, error_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, NULL, NULL, ?, ?)")
-        .bind(id(), taskId, index + 1, step.agentId, step.instruction, JSON.stringify(step.dependsOn), timestamp, timestamp).run();
-    }
     await recordEvent(env, "team.dispatch.queued", taskId + ":" + team.steps.map(step => step.role).join(","));
     return json({
       task: { id: taskId, title: title || "MA Multi-AI Team Task", status: "queued", phases: team.steps.length, createdAt: timestamp },
@@ -961,21 +956,16 @@ async function handleApi(request, env) {
       agentId: step.agentId, instruction: step.instruction.trim(), dependsOn: step.dependsOn || []
     }));
     const payloadJson = JSON.stringify({ endpoint: path, title, description, steps: normalizedSteps, config });
-    const insertion = await insertTaskOnce(env, {
+    const insertion = await insertTaskWithStepsOnce(env, {
       id: taskId, title, description, timestamp, orchestrated: 1,
       configJson: JSON.stringify(config),
       idempotencyKey: idempotency.key, payloadJson
-    });
+    }, normalizedSteps);
     if (insertion.conflict) return json({ error: "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD", taskId: insertion.task.id }, 409);
     if (insertion.replayed) return json({
       task: { id: insertion.task.id, title: insertion.task.title, description: insertion.task.description, status: insertion.task.status, replayed: true },
       replayed: true, execution: "existing_task"
     }, 200);
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      await env.DB.prepare("INSERT INTO task_steps (id, task_id, sequence_no, agent_id, instruction, depends_on_json, status, attempts, output_json, error_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, NULL, NULL, ?, ?)")
-        .bind(id(), taskId, i + 1, step.agentId, step.instruction.trim(), JSON.stringify(step.dependsOn || []), timestamp, timestamp).run();
-    }
     await recordEvent(env, "task.orchestration.queued", taskId);
     return json({ task: { id: taskId, title, description, status: "queued", steps: steps.length, createdAt: timestamp } }, 201);
   }
