@@ -128,9 +128,10 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
     } catch {
       return json({ error: "MCP_REGISTRY_WRITE_FAILED" }, 503);
     }
+    const saved = await env.DB.prepare("SELECT trust_status FROM mcp_registry WHERE server_name = ? AND version = ?").bind(server.name, server.version).first();
     await audit(env, "mcp.registry.imported", server.name + "@" + server.version);
     return json({
-      serverName: server.name, version: server.version, trustStatus: "unverified",
+      serverName: server.name, version: server.version, trustStatus: saved?.trust_status || "unverified",
       connectionStatus: "not_connected", manifestHash,
       note: "Imported official registry metadata only. No third-party MCP endpoint was contacted."
     }, 201);
