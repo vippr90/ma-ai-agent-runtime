@@ -37,7 +37,7 @@ export async function searchMemoryRows({ ai, query, rows, limit = 10 }) {
     const lexicalScore = terms.length ? terms.filter(term => normalizedContent.includes(term)).length / terms.length : 0;
     return { ...row, semantic_score: semanticScore, lexical_score: lexicalScore,
       relevance: queryVector && Array.isArray(vector) ? semanticScore : lexicalScore };
-  }).filter(row => row.relevance >= (queryVector ? 0.35 : 0.01))
+  }).filter(row => row.semantic_score > 0 ? row.semantic_score >= 0.35 : row.lexical_score >= 0.01)
     .sort((a, b) => b.relevance - a.relevance || String(b.created_at).localeCompare(String(a.created_at)))
     .slice(0, boundedLimit);
   return { memory: ranked, mode: queryVector && ranked.some(row => row.semantic_score > 0) ? "semantic" : "lexical_fallback" };
