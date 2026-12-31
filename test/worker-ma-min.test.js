@@ -497,7 +497,7 @@ test("supervisor bridge credentials can dispatch and read tasks without admin ac
   assert.equal(tasks.status, 200);
   assert.deepEqual((await tasks.json()).tasks, []);
 
-  const dispatch = await worker.fetch(bridgeRequest("/api/team/auto-dispatch", "POST", {
+  const dispatch = await worker.fetch(bridgeRequest("/api/team/dispatch", "POST", {
     objective: "Delegate a bounded MA Core integration task"
   }), env);
   assert.equal(dispatch.status, 409);
