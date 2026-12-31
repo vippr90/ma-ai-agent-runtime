@@ -20,11 +20,11 @@ function safeRemotes(server) {
     if (!remote || !["streamable-http", "sse"].includes(remote.type) || typeof remote.url !== "string") continue;
     try {
       const url = new URL(remote.url);
-      const host = url.hostname.toLowerCase().replace(/\\.$/, "");
+      const host = url.hostname.toLowerCase().replace(/\.$/, "");
       if (url.protocol !== "https:" || url.username || url.password || !host.includes(".")
           || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal")
           || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home")
-          || host.endsWith(".test") || host.startsWith("[") || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host)) continue;
+          || host.endsWith(".test") || host.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) continue;
       remotes.push({ type: remote.type, endpoint: url.origin + url.pathname.slice(0, 240) });
     } catch { /* Ignore malformed or unsupported remote endpoints. */ }
   }
