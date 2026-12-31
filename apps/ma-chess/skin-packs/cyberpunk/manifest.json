@@ -1,0 +1,17 @@
+{
+  "id": "cyberpunk-neon",
+  "name": "Cyberpunk Neon",
+  "version": "1.0.0",
+  "engine": "ma-chess-skin-engine@1",
+  "description": "Neon cyan and magenta board theme with a dedicated 12-piece vector sprite set.",
+  "files": [
+    "skin.css",
+    "pieces.svg"
+  ],
+  "pieceSet": "pieces.svg",
+  "compatibility": {
+    "minCore": "0.1.0",
+    "maxCore": "*"
+  },
+  "license": "MIT — original MA CHESS theme assets"
+}
