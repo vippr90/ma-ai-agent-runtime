@@ -965,7 +965,7 @@ async function handleApi(request, env) {
   }
   const teamMessagesMatch = path.match(/^\/api\/tasks\/([0-9a-f-]{36})\/messages$/i);
   if (teamMessagesMatch && request.method === "GET") {
-    if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
+    if (!isAdmin && !hasScope(identity, "tasks:read")) return json({ error: "Insufficient scope" }, 403);
     const taskId = teamMessagesMatch[1];
     const task = await env.DB.prepare("SELECT id, title, status FROM tasks WHERE id = ?").bind(taskId).first();
     if (!task) return json({ error: "Task not found" }, 404);
