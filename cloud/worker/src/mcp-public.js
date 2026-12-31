@@ -5,6 +5,19 @@ const TOOLS = Object.freeze([{
   description: "Read-only public status of the MA Core MCP gateway. Does not expose tasks, memory, agents, credentials, or private system data.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+}, {
+  name: "ma_mcp_registry_search",
+  description: "Search the official public MCP server metadata registry by server name. Discovery only: results are untrusted metadata and are not connected to or security-scanned by MA.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", minLength: 2, maxLength: 80, description: "Substring to search in MCP server names." },
+      limit: { type: "integer", minimum: 1, maximum: 10, default: 5 }
+    },
+    required: ["query"],
+    additionalProperties: false
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
 }]);
 
 function json(data, status = 200, protocolVersion) {
@@ -42,11 +55,64 @@ async function readLimited(request) {
   return new TextDecoder().decode(bytes);
 }
 
+async function searchOfficialRegistry(query, limit, fetchImpl) {
+  const endpoint = new URL("https://registry.modelcontextprotocol.io/v0.1/servers");
+  endpoint.searchParams.set("search", query);
+  endpoint.searchParams.set("version", "latest");
+  endpoint.searchParams.set("limit", String(limit));
+  let response;
+  try {
+    response = await fetchImpl(endpoint.toString(), {
+      method: "GET",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+      cf: { cacheTtl: 60, cacheEverything: true }
+    });
+  } catch {
+    return { ok: false, error: "REGISTRY_UNAVAILABLE", message: "The public MCP registry could not be reached." };
+  }
+  if (!response.ok) return { ok: false, error: "REGISTRY_UPSTREAM_ERROR", message: "The public MCP registry returned an unsuccessful response." };
+  let payload;
+  try { payload = await response.json(); }
+  catch { return { ok: false, error: "REGISTRY_INVALID_RESPONSE", message: "The public MCP registry returned invalid data." }; }
+  const results = [];
+  for (const entry of Array.isArray(payload?.servers) ? payload.servers : []) {
+    const server = entry?.server || entry;
+    const official = entry?._meta?.["io.modelcontextprotocol.registry/official"];
+    if (!server || typeof server.name !== "string" || (official?.status && official.status !== "active")) continue;
+    const remotes = (Array.isArray(server.remotes) ? server.remotes : []).slice(0, 5).map(remote => {
+      if (!remote || typeof remote.url !== "string") return null;
+      try {
+        const parsed = new URL(remote.url);
+        if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
+        return { type: String(remote.type || "unknown").slice(0, 40), endpoint: parsed.origin + parsed.pathname.slice(0, 240) };
+      } catch { return null; }
+    }).filter(Boolean);
+    results.push({
+      name: server.name.slice(0, 180),
+      title: typeof server.title === "string" ? server.title.slice(0, 120) : "",
+      description: typeof server.description === "string" ? server.description.slice(0, 500) : "",
+      version: typeof server.version === "string" ? server.version.slice(0, 80) : "",
+      remotes,
+      trust: "metadata-only-unverified"
+    });
+    if (results.length >= limit) break;
+  }
+  return {
+    ok: true,
+    source: "https://registry.modelcontextprotocol.io",
+    query,
+    count: results.length,
+    results,
+    warning: "Registry metadata is not a security audit or proof that a server is safe, free, anonymous, or currently reachable. MA has not connected to these servers."
+  };
+}
+
 /**
  * Anonymous MCP surface. Deliberately independent from the authenticated
  * private bridge and performs no database, memory, agent, or provider access.
  */
-export async function handlePublicMcp(request) {
+export async function handlePublicMcp(request, env = {}, fetchImpl = fetch) {
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
   if (!(request.headers.get("content-type") || "").toLowerCase().includes("application/json")) {
     return json({ error: "Content-Type must be application/json" }, 415);
@@ -88,9 +154,25 @@ export async function handlePublicMcp(request) {
   if (message.method === "tools/call") {
     const name = message.params?.name;
     const args = message.params?.arguments ?? {};
+    if (name === "ma_mcp_registry_search") {
+      if (!args || typeof args !== "object" || Array.isArray(args)
+          || Object.keys(args).some(key => !["query", "limit"].includes(key))
+          || typeof args.query !== "string" || args.query.trim().length < 2 || args.query.trim().length > 80
+          || (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 10))) {
+        return json({ jsonrpc: "2.0", id: message.id, result: {
+          content: [{ type: "text", text: JSON.stringify({ error: "INVALID_TOOL_ARGUMENTS", message: "Provide a query of 2–80 characters and an optional integer limit from 1 to 10." }) }],
+          isError: true
+        } }, 200, protocolHeader);
+      }
+      const result = await searchOfficialRegistry(args.query.trim(), args.limit ?? 5, fetchImpl);
+      return json({ jsonrpc: "2.0", id: message.id, result: {
+        content: [{ type: "text", text: JSON.stringify(result) }],
+        ...(result.ok ? {} : { isError: true })
+      } }, 200, protocolHeader);
+    }
     if (name !== "ma_public_status") {
       return json({ jsonrpc: "2.0", id: message.id, result: {
-        content: [{ type: "text", text: JSON.stringify({ error: "PUBLIC_TOOL_NOT_AVAILABLE", message: "This public MCP endpoint exposes status only. Use the private authenticated bridge for authorized MA Core operations." }) }],
+        content: [{ type: "text", text: JSON.stringify({ error: "PUBLIC_TOOL_NOT_AVAILABLE", message: "This public MCP endpoint exposes read-only status and public registry discovery only. Private MA Core operations require the authenticated bridge." }) }],
         isError: true
       } }, 200, protocolHeader);
     }
