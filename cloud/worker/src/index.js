@@ -777,7 +777,7 @@ async function handleApi(request, env) {
       return json({ error: "Insufficient scope", requiredScope: "memory:read" }, 403);
     }
     const rawQuery = (url.searchParams.get("q") || "").trim().slice(0, 200);
-    if (!/[\\p{L}\\p{N}]{2,}/u.test(rawQuery)) return json({ error: "A search query with at least two letters or digits is required" }, 400);
+    if (!/[\p{L}\p{N}]{2,}/u.test(rawQuery)) return json({ error: "A search query with at least two letters or digits is required" }, 400);
     const category = (url.searchParams.get("category") || "").trim().slice(0, 80);
     const requestedLimit = Number.parseInt(url.searchParams.get("limit") || "10", 10);
     const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(50, requestedLimit)) : 10;
