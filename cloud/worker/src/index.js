@@ -15,6 +15,7 @@ import { assessTeamNeed } from "./team-router.js";
 import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
 import { evaluateTeamIntelligence } from "./team-intelligence.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
+import { failInterruptedSteps } from "./task-recovery.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -200,6 +201,10 @@ async function executeTask(env, taskId) {
   const claimed = await env.DB.prepare("UPDATE tasks SET status = 'running', updated_at = ?, lease_until = ?, lease_token = ? WHERE id = ? AND orchestrated = 1 AND (status = 'queued' OR (status = 'running' AND lease_until < ?)) RETURNING id, title, description, config_json")
     .bind(timestamp, new Date(Date.now() + 5 * 60_000).toISOString(), leaseToken, taskId, timestamp).first();
   if (!claimed) return { claimed: false };
+  // A reclaimed task may contain a step whose provider call was interrupted.
+  // Fail that step closed instead of issuing the same potentially billable call again.
+  const interrupted = await failInterruptedSteps(env, taskId, leaseToken);
+  if (interrupted > 0) await recordEvent(env, "task.steps.interrupted_not_replayed", taskId + ":" + interrupted);
   const stepsResult = await env.DB.prepare("SELECT s.id, s.sequence_no, s.agent_id, s.instruction, s.depends_on_json, s.status, s.output_json, s.updated_at, a.role AS agent_role FROM task_steps s LEFT JOIN agents a ON a.id = s.agent_id WHERE s.task_id = ? ORDER BY s.sequence_no ASC").bind(taskId).all();
   const steps = stepsResult.results || [];
   const outputs = [];
