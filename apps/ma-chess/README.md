@@ -15,7 +15,7 @@ Cloud-first browser chess MVP with a modular, replaceable visual skin layer.
 - `skin-packs/cyberpunk/manifest.json`: pack identity and compatibility metadata.
 - `skin-packs/cyberpunk/skin.css`: board/panel colors, neon accents and interaction states.
 - `skin-packs/cyberpunk/pieces.svg`: 12 original vector piece symbols (six types × two sides).
-- The Worker serves the skin engine and pack assets on separate routes. A pack can be removed or replaced independently of the chess core.
+- The Worker serves the skin engine and pack assets on separate routes. The pack source files stay isolated in their own folder; the deployed Worker currently embeds those files at deploy time. Replacing or removing a pack therefore requires updating the pack registration/asset routes and redeploying, but never requires rebuilding the chess rules or game-state layer.
 
 ## Routes
 - `/` — chess game and skin selector.
