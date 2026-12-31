@@ -1,4 +1,5 @@
 import { PolicyDeniedError, StepLimitError } from "./errors.js";
+import { validateToolInput } from "./tool-registry.js";
 
 const now = () => new Date().toISOString();
 
@@ -17,6 +18,9 @@ export class AgentRuntime {
   async run({ taskId, steps } = {}) {
     if (!taskId || typeof taskId !== "string") throw new TypeError("taskId is required");
     if (!Array.isArray(steps)) throw new TypeError("steps must be an array");
+    if (steps.some(step => !step || typeof step !== "object" || Array.isArray(step) || typeof step.tool !== "string" || !step.tool.trim())) {
+      throw new TypeError("each step must identify a registered tool");
+    }
     if (steps.length > this.maxSteps) throw new StepLimitError(this.maxSteps);
     if (this.#pending.has(taskId)) throw new TypeError(`Task already awaits approval: ${taskId}`);
 
@@ -50,6 +54,20 @@ export class AgentRuntime {
       const index = state.index;
       const step = state.steps[index];
       const tool = this.tools.get(step.tool);
+      const input = step.input ?? {};
+      const validation = validateToolInput(tool.inputSchema, input);
+      if (!validation.valid) {
+        this.#pending.delete(state.taskId);
+        this.#emit(state, { type: "tool.input_rejected", step: index + 1, tool: tool.name, reason: validation.error });
+        this.#emit(state, { type: "task.failed", step: index + 1 });
+        return {
+          status: "failed",
+          taskId: state.taskId,
+          results: [...state.results],
+          audit: [...state.audit],
+          error: { name: "ToolInputValidationError", code: "TOOL_INPUT_INVALID", message: validation.error }
+        };
+      }
       const decision = this.policy.evaluate(tool, { taskId: state.taskId, approval });
       this.#emit(state, {
         type: "policy.evaluated",
@@ -78,7 +96,7 @@ export class AgentRuntime {
 
       this.#emit(state, { type: "tool.started", step: index + 1, tool: tool.name });
       try {
-        const output = await tool.execute(step.input ?? {}, { taskId: state.taskId, step: index + 1 });
+        const output = await tool.execute(input, { taskId: state.taskId, step: index + 1 });
         state.results.push({ step: index + 1, tool: tool.name, output });
         this.#emit(state, { type: "tool.completed", step: index + 1, tool: tool.name });
         state.index += 1;

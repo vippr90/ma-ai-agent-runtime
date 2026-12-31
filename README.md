@@ -105,7 +105,7 @@ Pending task state and the audit trail are in-memory, not persistent or tamper-p
 - [x] Pending task cancellation
 - [x] Step limits and audit events
 - [x] Built-in Node.js test suite
-- [ ] JSON Schema validation
+- [x] Bounded JSON Schema input validation (object/array/scalar types, required fields, strict additional properties, enums, constants and basic bounds)
 - [ ] Per-tool timeout and cancellation signals
 - [ ] Persistent audit and pending-task adapters
 - [ ] Provider adapters (OpenAI-compatible and local models)
