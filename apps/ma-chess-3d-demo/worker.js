@@ -10,24 +10,24 @@ const world=new T.Group(),board=new T.Group(),pieces=new T.Group();scene.add(wor
 const M=(c,metal=.3,rough=.35,em=0,ei=0)=>new T.MeshStandardMaterial({color:c,metalness:metal,roughness:rough,emissive:em,emissiveIntensity:ei});
 function bx(g,w,h,d,m,x,y,z){let o=new T.Mesh(new T.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;g.add(o);return o}function cy(g,rt,rb,h,m,x,y,z){let o=new T.Mesh(new T.CylinderGeometry(rt,rb,h,28),m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;g.add(o);return o}function clear(g){while(g.children.length){let o=g.children.pop();if(o.geometry)o.geometry.dispose()}}
 function build(t){theme=t;clear(world);world.add(board,pieces);clear(board);clear(pieces);tiles=[];let d,l,f,b,a,bg;
-if(t==='cyber'){d=M(0x071c30,.8,.23,0x063d62,.55);l=M(0x19435b,.6,.25,0x087c9d,.45);f=M(0x101b2b,.85,.2,0x00cfff,.65);b=M(0x081321,.85,.25);a=0x22e6ff;bg=0x050914}
-if(t==='fantasy'){d=M(0x29233f,.35,.45,0x33206d,.35);l=M(0xb5a7d2,.25,.4,0x5945a0,.22);f=M(0x392b55,.6,.28,0x8b60ff,.4);b=M(0x19152c,.5,.4);a=0xa78bfa;bg=0x100d22}
-if(t==='royal'){d=M(0x38271d,.65,.28);l=M(0xd8c49a,.3,.3);f=M(0x9c773a,.8,.2,0x684719,.25);b=M(0x211811,.7,.25);a=0xffd27a;bg=0x17100b}
-scene.background=new T.Color(bg);scene.fog=new T.FogExp2(bg,.012);fill.color.set(a);sun.color.set(t==='royal'?0xffdfa3:0xffffff);bx(board,11,.48,11,b,0,-.48,0);bx(board,10.7,.13,10.7,f,0,-.18,0);
-for(let z=0;z<8;z++)for(let x=0;x<8;x++){let o=bx(board,1.32,.16,1.32,(x+z)%2?d:l,x-4.62,-.04,z-4.62);o.userData.square=String.fromCharCode(97+x)+(8-z);tiles.push(o)}
-for(let x of [-4.7,4.7])for(let z of [-4.7,4.7])cy(board,.22,.3,.9,f,x,-.83,z);
+if(t==='cyber'){d=M(0x10263b,.18,.72,0x06111c,.04);l=M(0x7894a8,.12,.78,0x101f2c,.025);f=M(0x142a3a,.55,.38,0x00a9cc,.12);b=M(0x081321,.7,.42);a=0x22e6ff;bg=0x050914}
+if(t==='fantasy'){d=M(0x37304d,.16,.78,0x17102a,.035);l=M(0xc9bddb,.12,.82,0x32234a,.025);f=M(0x392b55,.48,.4,0x8b60ff,.10);b=M(0x19152c,.5,.4);a=0xa78bfa;bg=0x100d22}
+if(t==='royal'){d=M(0x59402e,.2,.75);l=M(0xe5d4ad,.12,.82);f=M(0x9c773a,.65,.35,0x684719,.08);b=M(0x211811,.7,.35);a=0xffd27a;bg=0x17100b}
+scene.background=new T.Color(bg);scene.fog=new T.FogExp2(bg,.012);fill.color.set(a);sun.color.set(t==='royal'?0xffdfa3:0xffffff);bx(board,9.8,.48,9.8,b,0,-.48,0);bx(board,9.35,.13,9.35,f,0,-.18,0);
+for(let z=0;z<8;z++)for(let x=0;x<8;x++){let o=bx(board,.965,.16,.965,(x+z)%2?d:l,x-3.5,-.04,z-3.5);o.userData.square=String.fromCharCode(97+x)+(8-z);tiles.push(o)}
+for(let x of [-4.7,4.7])for(let z of [-4.7,4.7])cy(board,.2,.27,.9,f,x*.82,-.83,z*.82);
 if(t==='cyber'){let ring=new T.Mesh(new T.TorusGeometry(8.2,.045,8,100),new T.MeshBasicMaterial({color:a}));ring.rotation.x=Math.PI/2;ring.position.y=-.7;board.add(ring);for(let i=0;i<30;i++){let q=i/30*Math.PI*2,r=10.5+i%3,h=2+(i*7%8)*.65;bx(world,.48,h,.48,M(0x10263d,.7,.28,i%2?0x06415c:0x42103d,.6),Math.cos(q)*r,h/2-1.2,Math.sin(q)*r)}}
 if(t==='fantasy'){for(let i=0;i<8;i++){let q=i/8*Math.PI*2,h=3.5+i%3*1.5;let o=new T.Mesh(new T.ConeGeometry(1.15,h,5),M(0x40385d,.2,.85,0x32215d,.3));o.position.set(Math.cos(q)*10.5,h/2-1.3,Math.sin(q)*10.5);o.castShadow=true;world.add(o)}}
 if(t==='royal'){for(let i=0;i<8;i++){let x=(i-3.5)*2.9;bx(world,.8,6,.8,M(0x6e542f,.8,.22),x,2.45,-9.4);cy(world,.7,.7,.18,M(0xe0bd71,.8,.2),x,5.55,-9.4)}}
 let n=180,p=new Float32Array(n*3);for(let i=0;i<n;i++){p[i*3]=(Math.random()-.5)*24;p[i*3+1]=Math.random()*9-1;p[i*3+2]=(Math.random()-.5)*24}let geo=new T.BufferGeometry();geo.setAttribute('position',new T.BufferAttribute(p,3));world.add(new T.Points(geo,new T.PointsMaterial({color:a,size:.06,transparent:true,opacity:.75})))}
-function piece(t,c,x,z){let g=new T.Group(),w=c==='w',m=w?(theme==='cyber'?M(0xc9fbff,.7,.16,0x58dfff,.8):theme==='fantasy'?M(0xe7dcff,.6,.2,0xb49aff,.4):M(0xf4e5c5,.8,.18,0xffd58a,.2)):(theme==='cyber'?M(0x421b50,.7,.2,0xff20c9,.75):theme==='fantasy'?M(0x251c3e,.55,.24,0x5e39a4,.4):M(0x342018,.75,.2,0x6c3d16,.2)),gold=M(theme==='cyber'?(w?0x62efff:0xff55cc):theme==='fantasy'?0xc9adff:0xd5ad59,.8,.2);
+function piece(t,c,x,z){let g=new T.Group(),w=c==='w',m=w?(theme==='cyber'?M(0xc9fbff,.7,.16,0x58dfff,.8):theme==='fantasy'?M(0xe7dcff,.6,.2,0xb49aff,.4):M(0xf4e5c5,.8,.18,0xffd58a,.2)):(theme==='cyber'?M(0x421b50,.7,.2,0xff20c9,.75):theme==='fantasy'?M(0x251c3e,.55,.24,0x5e39a4,.4):M(0x342018,.75,.2,0x6c3d16,.2)),gold=M(theme==='cyber'?(w?0x62efff:0xff55cc):theme==='fantasy'?0xc9adff:0xd5ad59,.65,.28,0x000000,0);
 cy(g,.34,.4,.13,m,0,.08,0);cy(g,.25,.31,.18,gold,0,.22,0);cy(g,.17,.23,t==='p'?.5:t==='k'?.9:.72,m,0,.55,0);
 if(t==='p'||t==='b'||t==='q'||t==='k'){let s=new T.Mesh(new T.SphereGeometry(t==='p'?.18:.14,18,14),gold);s.position.y=t==='p'?.95:1.25;g.add(s)}
 if(t==='r'){bx(g,.48,.18,.48,gold,0,1.05,0);for(let i=0;i<4;i++)bx(g,.11,.18,.11,m,(i%2?1:-1)*.17,1.22,(i<2?1:-1)*.17)}
 if(t==='n'){let h=new T.Mesh(new T.ConeGeometry(.24,.56,5),m);h.position.set(0,1.05,0);h.rotation.z=-.28;g.add(h)}
 if(t==='k'){bx(g,.12,.5,.12,gold,0,1.48,0);bx(g,.42,.12,.12,gold,0,1.48,0)}
 if(t==='q')for(let i=0;i<5;i++){let q=i/5*Math.PI*2,s=new T.Mesh(new T.SphereGeometry(.09,12,10),gold);s.position.set(Math.cos(q)*.23,1.18,Math.sin(q)*.23);g.add(s)}
-g.position.set(x-4.62,.08,z-4.62);pieces.add(g)}
+g.position.set(x-3.5,.08,z-3.5);pieces.add(g)}
 function draw(){clear(pieces);let b=game.board();for(let r=0;r<8;r++)for(let c=0;c<8;c++){let p=b[r][c];if(p)piece(p.type,p.color,c,r)}}
 function update(){draw();let h=game.history();document.querySelector('#moves').textContent=h.length?h.slice(-5).join(' · '):'—';document.querySelector('#status').textContent=game.isCheckmate()?'CHIẾU HẾT':game.isCheck()?'CHIẾU TƯỚNG':(game.turn()==='w'?'Trắng':'Đen')+' đến lượt';picked=null}
 renderer.domElement.addEventListener('pointerup',e=>{let r=renderer.domElement.getBoundingClientRect();mouse.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(mouse,camera);let hit=ray.intersectObjects(tiles)[0];if(!hit)return;let to=hit.object.userData.square;if(picked){try{if(game.move({from:picked,to,promotion:'q'})){update();return}}catch(err){}}let p=game.get(to);if(p&&p.color===game.turn()){picked=to;document.querySelector('#status').textContent='Đã chọn '+to.toUpperCase()+' · Chọn ô đích'}else picked=null});
