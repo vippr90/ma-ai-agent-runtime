@@ -227,6 +227,7 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
     const runtimeId = "mcp_" + (await sha256(serverName + "@" + version)).slice(0, 32);
     await env.DB.prepare("UPDATE mcp_registry SET connection_status = 'not_connected', updated_at = ? WHERE server_name = ? AND version = ?").bind(new Date().toISOString(), serverName, version).run();
     await saveConnectionState(env, serverName, version, runtimeId, "connecting");
+    // MCPClientManager applies its own redirect-target URL policy; retain the Workers fetch default.
     const runtime = await callRuntime(env, "/connect", {
       id: runtimeId, name: server.title || serverName, url: remote.endpoint,
       callbackUrl: new URL("/api/mcp/runtime/oauth/callback", url.origin).toString()
