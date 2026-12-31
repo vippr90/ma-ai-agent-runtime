@@ -7,19 +7,18 @@ function mockDb({ trustStatus = "unverified", rows = [] } = {}) {
   return {
     calls,
     prepare(sql) {
-      return {
-        bind(...args) {
-          calls.push({ sql, args });
-          return {
-            async run() { return { success: true, meta: { changes: 1 } }; },
-            async first() {
-              if (sql.includes("SELECT trust_status FROM mcp_registry")) return { trust_status: trustStatus };
-              return null;
-            },
-            async all() { return { results: rows }; }
-          };
-        }
+      const bound = args => {
+        calls.push({ sql, args });
+        return {
+          async run() { return { success: true, meta: { changes: 1 } }; },
+          async first() {
+            if (sql.includes("SELECT trust_status FROM mcp_registry")) return { trust_status: trustStatus };
+            return null;
+          },
+          async all() { return { results: rows }; }
+        };
       };
+      return { ...bound([]), bind: (...args) => bound(args) };
     }
   };
 }
