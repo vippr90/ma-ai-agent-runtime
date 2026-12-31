@@ -55,23 +55,23 @@ jobs:
           MCP_URL: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/public
         run: |
           set -euo pipefail
-          initialize=$(curl --fail-with-body --silent --show-error \\
-            -H 'content-type: application/json' \\
-            -H 'accept: application/json, text/event-stream' \\
-            --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \\
+          initialize=$(curl --fail-with-body --silent --show-error \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json, text/event-stream' \
+            --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
             "$MCP_URL")
           printf '%s' "$initialize" | jq -e '.result.serverInfo.name == "ma-core-mcp-public" and .result.protocolVersion == "2025-06-18"'
-          tools=$(curl --fail-with-body --silent --show-error \\
-            -H 'content-type: application/json' \\
-            -H 'accept: application/json, text/event-stream' \\
-            -H 'MCP-Protocol-Version: 2025-06-18' \\
-            --data '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \\
+          tools=$(curl --fail-with-body --silent --show-error \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json, text/event-stream' \
+            -H 'MCP-Protocol-Version: 2025-06-18' \
+            --data '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
             "$MCP_URL")
           printf '%s' "$tools" | jq -e '.result.tools | length == 1 and .[0].name == "ma_public_status"'
-          status=$(curl --fail-with-body --silent --show-error \\
-            -H 'content-type: application/json' \\
-            -H 'accept: application/json, text/event-stream' \\
-            -H 'MCP-Protocol-Version: 2025-06-18' \\
-            --data '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ma_public_status","arguments":{}}}' \\
+          status=$(curl --fail-with-body --silent --show-error \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json, text/event-stream' \
+            -H 'MCP-Protocol-Version: 2025-06-18' \
+            --data '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ma_public_status","arguments":{}}}' \
             "$MCP_URL")
           printf '%s' "$status" | jq -e '.result.content[0].text | fromjson | .access == "anonymous-read-only" and .status == "available"'
