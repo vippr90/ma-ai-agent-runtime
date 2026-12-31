@@ -72,7 +72,9 @@ test("registry import fetches only official metadata and stores sanitized HTTPS 
   assert.match(requestedUrl, /^https:\/\/registry\.modelcontextprotocol\.io\/v0\.1\/servers\/io\.github%2Fexample-weather\/versions\/latest$/);
   const insert = DB.calls.find(call => call.sql.includes("INSERT INTO mcp_registry"));
   assert.ok(insert);
-  const storedRemotes = JSON.parse(insert.args[4]);
+  const remotesArg = insert.args.find(value => typeof value === "string" && value.includes("weather.example"));
+  assert.ok(remotesArg, JSON.stringify(insert.args));
+  const storedRemotes = JSON.parse(remotesArg);
   assert.deepEqual(storedRemotes, [{ type: "streamable-http", endpoint: "https://weather.example/mcp" }]);
   assert.equal(JSON.stringify(storedRemotes).includes("must-not-persist"), false);
 });
