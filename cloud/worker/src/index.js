@@ -367,7 +367,7 @@ async function handleApi(request, env) {
 
   if (path === "/api/mcp/registry" || path.startsWith("/api/mcp/registry/")) return handleMcpRegistryApi(request, env, isAdmin);
 
-  if (path === "/api/mcp/registry" || path.startsWith("/api/mcp/registry/")) return handleMcpRegistryApi(request, env, isAdmin);
+
 
   if (path === "/api/system/self-healing") {
     if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
