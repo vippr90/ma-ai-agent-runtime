@@ -509,7 +509,7 @@ test("supervisor bridge credentials can dispatch and read tasks without admin ac
   }), env);
   assert.equal(mcpTools.status, 200);
   assert.deepEqual((await mcpTools.json()).result.tools.map(tool => tool.name), [
-    "ma_team_dispatch", "ma_tasks_list", "ma_memory_search", "ma_task_get", "ma_task_messages", "ma_team_intelligence"
+    "ma_team_dispatch", "ma_tasks_list", "ma_task_get", "ma_task_messages", "ma_memory_search", "ma_team_intelligence"
   ]);
 
   const mcpDispatch = await worker.fetch(bridgeRequest("/api/mcp", "POST", {
