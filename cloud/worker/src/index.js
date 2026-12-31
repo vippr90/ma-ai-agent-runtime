@@ -334,7 +334,7 @@ async function handleApi(request, env) {
   if (desktopBridgeResponse) return desktopBridgeResponse;
   const url = new URL(request.url);
   const path = url.pathname;
-  if (path === "/api/mcp/public") return handlePublicMcp(request);
+  if (path === "/api/mcp/public") return handlePublicMcp(request, env);
   if (path === "/api/mcp") {
     return handleMcpBridge(request, env, {
       authenticateAgent,
