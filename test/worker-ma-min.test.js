@@ -497,6 +497,30 @@ test("supervisor bridge credentials can dispatch and read tasks without admin ac
   assert.equal(tasks.status, 200);
   assert.deepEqual((await tasks.json()).tasks, []);
 
+  const mcpInit = await worker.fetch(bridgeRequest("/api/mcp", "POST", {
+    jsonrpc: "2.0", id: 1, method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "worker-test", version: "1" } }
+  }), env);
+  assert.equal(mcpInit.status, 200);
+  assert.equal((await mcpInit.json()).result.serverInfo.name, "ma-core-mcp-bridge");
+
+  const mcpTools = await worker.fetch(bridgeRequest("/api/mcp", "POST", {
+    jsonrpc: "2.0", id: 2, method: "tools/list"
+  }), env);
+  assert.equal(mcpTools.status, 200);
+  assert.deepEqual((await mcpTools.json()).result.tools.map(tool => tool.name), [
+    "ma_team_dispatch", "ma_tasks_list", "ma_task_get", "ma_task_messages", "ma_team_intelligence"
+  ]);
+
+  const mcpDispatch = await worker.fetch(bridgeRequest("/api/mcp", "POST", {
+    jsonrpc: "2.0", id: 3, method: "tools/call",
+    params: { name: "ma_team_dispatch", arguments: { objective: "Try to dispatch with no full specialist team" } }
+  }), env);
+  const mcpDispatchResult = (await mcpDispatch.json()).result;
+  assert.equal(mcpDispatch.status, 200);
+  assert.equal(mcpDispatchResult.isError, true);
+  assert.match(mcpDispatchResult.content[0].text, /TEAM_ROLE_UNAVAILABLE/);
+
   const dispatch = await worker.fetch(bridgeRequest("/api/team/dispatch", "POST", {
     objective: "Delegate a bounded MA Core integration task"
   }), env);
