@@ -101,7 +101,7 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
     try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
     if (!body || typeof body.serverName !== "string" || body.serverName.trim().length < 3
         || body.serverName.trim().length > MAX_SERVER_NAME || body.serverName !== body.serverName.trim()
-        || body.serverName.includes("\\") || /[?#\s]/u.test(body.serverName)) {
+        || !/^[A-Za-z0-9.-]{2,120}\/[A-Za-z0-9._-]{1,120}$/u.test(body.serverName)) {
       return json({ error: "INVALID_SERVER_NAME" }, 400);
     }
     const found = await fetchOfficialServer(body.serverName, fetchImpl);
