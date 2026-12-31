@@ -149,9 +149,18 @@ test("GLM-4.7-Flash disables extended thinking for bounded team steps", async ()
 test("Other Workers AI models retain their default reasoning settings", async () => {
   let observed;
   const client = new AIProviderClient({
-    id: "gemma-test", type: "cloudflare-workers-ai", model: "@cf/google/gemma-4-26b-a4b-it",
+    id: "generic-test", type: "cloudflare-workers-ai", model: "@cf/meta/llama-3.1-8b-instruct",
     ai: { run: async (_model, inputs) => { observed = inputs; return { choices: [{ message: { content: "answer" } }] }; } }
   });
   await client.complete({ prompt: "test" });
   assert.equal(Object.hasOwn(observed, "chat_template_kwargs"), false);
+});
+test("Gemma 4 disables built-in thinking for bounded team steps", async () => {
+  let observed;
+  const client = new AIProviderClient({
+    id: "gemma-bounded-test", type: "cloudflare-workers-ai", model: "@cf/google/gemma-4-26b-a4b-it",
+    ai: { run: async (_model, inputs) => { observed = inputs; return { choices: [{ message: { content: "concise answer" } }] }; } }
+  });
+  assert.equal((await client.complete({ prompt: "test" })).text, "concise answer");
+  assert.deepEqual(observed.chat_template_kwargs, { enable_thinking: false });
 });
