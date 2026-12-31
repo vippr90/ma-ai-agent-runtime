@@ -20,14 +20,76 @@ if(t==='cyber'){let ring=new T.Mesh(new T.TorusGeometry(8.2,.045,8,100),new T.Me
 if(t==='fantasy'){for(let i=0;i<8;i++){let q=i/8*Math.PI*2,h=3.5+i%3*1.5;let o=new T.Mesh(new T.ConeGeometry(1.15,h,5),M(0x40385d,.2,.85,0x32215d,.3));o.position.set(Math.cos(q)*10.5,h/2-1.3,Math.sin(q)*10.5);o.castShadow=true;world.add(o)}}
 if(t==='royal'){for(let i=0;i<8;i++){let x=(i-3.5)*2.9;bx(world,.8,6,.8,M(0x6e542f,.8,.22),x,2.45,-9.4);cy(world,.7,.7,.18,M(0xe0bd71,.8,.2),x,5.55,-9.4)}}
 let n=180,p=new Float32Array(n*3);for(let i=0;i<n;i++){p[i*3]=(Math.random()-.5)*24;p[i*3+1]=Math.random()*9-1;p[i*3+2]=(Math.random()-.5)*24}let geo=new T.BufferGeometry();geo.setAttribute('position',new T.BufferAttribute(p,3));world.add(new T.Points(geo,new T.PointsMaterial({color:a,size:.06,transparent:true,opacity:.75})))}
-function piece(t,c,x,z){let g=new T.Group(),w=c==='w',m=w?(theme==='cyber'?M(0xc9fbff,.7,.16,0x58dfff,.8):theme==='fantasy'?M(0xe7dcff,.6,.2,0xb49aff,.4):M(0xf4e5c5,.8,.18,0xffd58a,.2)):(theme==='cyber'?M(0x421b50,.7,.2,0xff20c9,.75):theme==='fantasy'?M(0x251c3e,.55,.24,0x5e39a4,.4):M(0x342018,.75,.2,0x6c3d16,.2)),gold=M(theme==='cyber'?(w?0x62efff:0xff55cc):theme==='fantasy'?0xc9adff:0xd5ad59,.65,.28,0x000000,0);
-cy(g,.34,.4,.13,m,0,.08,0);cy(g,.25,.31,.18,gold,0,.22,0);cy(g,.17,.23,t==='p'?.5:t==='k'?.9:.72,m,0,.55,0);
-if(t==='p'||t==='b'||t==='q'||t==='k'){let s=new T.Mesh(new T.SphereGeometry(t==='p'?.18:.14,18,14),gold);s.position.y=t==='p'?.95:1.25;g.add(s)}
-if(t==='r'){bx(g,.48,.18,.48,gold,0,1.05,0);for(let i=0;i<4;i++)bx(g,.11,.18,.11,m,(i%2?1:-1)*.17,1.22,(i<2?1:-1)*.17)}
-if(t==='n'){let h=new T.Mesh(new T.ConeGeometry(.24,.56,5),m);h.position.set(0,1.05,0);h.rotation.z=-.28;g.add(h)}
-if(t==='k'){bx(g,.12,.5,.12,gold,0,1.48,0);bx(g,.42,.12,.12,gold,0,1.48,0)}
-if(t==='q')for(let i=0;i<5;i++){let q=i/5*Math.PI*2,s=new T.Mesh(new T.SphereGeometry(.09,12,10),gold);s.position.set(Math.cos(q)*.23,1.18,Math.sin(q)*.23);g.add(s)}
-g.position.set(x-3.5,.08,z-3.5);pieces.add(g)}
+function piece(t,c,x,z){
+const g=new T.Group(),w=c==='w';
+const palette=theme==='cyber'
+?{main:w?0xb9f6ff:0x48204e,trim:w?0x20dfff:0xff42bd,glow:w?0x36eaff:0xff168f}
+:theme==='fantasy'
+?{main:w?0xe8dcff:0x302344,trim:w?0xbda1ff:0x8b5bd2,glow:w?0x9670ff:0x6b35bd}
+:{main:w?0xf2e4c7:0x3a2418,trim:w?0xd7b36b:0x9b6933,glow:w?0xffd98a:0x75431f};
+const main=M(palette.main,theme==='royal'?.58:.42,theme==='fantasy'?.48:.3,theme==='cyber'?palette.glow:0x000000,theme==='cyber'?.16:0);
+const trim=M(palette.trim,.68,.25,theme==='cyber'?palette.glow:0x000000,theme==='cyber'?.28:0);
+const dark=M(theme==='cyber'?0x142234:theme==='fantasy'?0x21182e:0x26190f,.62,.38);
+function sphere(mat,x,y,z,sx,sy,sz){const o=new T.Mesh(new T.SphereGeometry(1,20,16),mat);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.castShadow=true;o.receiveShadow=true;g.add(o);return o}
+function cone(mat,rt,rb,h,x,y,z,n=8){const o=new T.Mesh(new T.CylinderGeometry(rt,rb,h,n),mat);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;g.add(o);return o}
+function box(mat,w,h,d,x,y,z){return bx(g,w,h,d,mat,x,y,z)}
+function torus(mat,r,t,x,y,z){const o=new T.Mesh(new T.TorusGeometry(r,t,8,32),mat);o.position.set(x,y,z);o.rotation.x=Math.PI/2;g.add(o);return o}
+function blade(mat,x,y,z,scale=1){const o=new T.Mesh(new T.ConeGeometry(.075*scale,.38*scale,6),mat);o.position.set(x,y,z);o.rotation.z=-.12;g.add(o)}
+// Shared pedestal language; every copy of a piece type uses this exact deterministic construction.
+cone(dark,.38,.43,.16,0,.08,0,12);cone(trim,.31,.34,.105,0,.205,0,12);torus(trim,.285,.035,0,.27,0);
+if(t==='p'){
+  cone(main,.17,.27,.58,0,.57,0,theme==='cyber'?8:12);
+  sphere(main,0,.94,0,.19,.2,.19);
+  if(theme==='cyber'){box(trim,.34,.1,.22,0,.72,0);sphere(trim,0,.96,.16,.055,.055,.04)}
+  else if(theme==='fantasy'){cone(trim,.13,.19,.2,0,1.12,0,7);sphere(trim,0,.9,.18,.055,.08,.045)}
+  else {cone(trim,.12,.18,.16,0,1.1,0,8);torus(trim,.13,.025,0,1.02,0)}
+  cone(main,.25,.28,.12,0,.37,0,12);
+}
+if(t==='r'){
+  cone(main,.29,.34,.65,0,.66,0,theme==='cyber'?8:12);
+  cone(dark,.32,.29,.12,0,1.04,0,12);
+  for(let i=0;i<4;i++){const a=i*Math.PI/2;box(trim,.14,.24,.14,Math.cos(a)*.22,1.18,Math.sin(a)*.22)}
+  if(theme==='cyber'){torus(trim,.3,.035,0,.76,0);for(let i=0;i<4;i++)box(trim,.045,.38,.045,(i-1.5)*.13,.66,0)}
+  else if(theme==='fantasy'){for(let i=0;i<4;i++){let a=i*Math.PI/2;blade(trim,Math.cos(a)*.23,1.28,Math.sin(a)*.23,.8)}}
+  else {box(trim,.48,.07,.08,0,.83,0);box(trim,.08,.07,.48,0,.83,0)}
+}
+if(t==='n'){
+  // A sculpted horse-head/neck silhouette, not a generic cone: the same horse form is reused for both knights of a side.
+  sphere(main,0,.61,0,.25,.43,.28);
+  sphere(main,0,.96,.02,.2,.32,.22);
+  sphere(main,0,1.13,.17,.17,.16,.24);
+  sphere(main,0,1.04,.34,.14,.095,.16);
+  sphere(trim,-.105,1.26,.03,.055,.17,.065);sphere(trim,.105,1.26,.03,.055,.17,.065);
+  sphere(dark,-.085,1.04,.205,.025,.035,.025);sphere(dark,.085,1.04,.205,.025,.035,.025);
+  // Mane ridge and armor barding vary by world theme while preserving the recognizable horse.
+  for(let i=0;i<4;i++)sphere(theme==='cyber'?trim:theme==='fantasy'?trim:dark,0,.78+i*.105,-.19,.19,.065,.12);
+  if(theme==='cyber'){box(trim,.38,.12,.3,0,.72,.02);box(trim,.08,.36,.12,0,.88,-.13);sphere(trim,0,1.12,.27,.055,.055,.035)}
+  else if(theme==='fantasy'){cone(trim,.12,.28,.32,0,1.37,-.02,5);sphere(trim,0,.77,.24,.22,.13,.08)}
+  else {box(trim,.34,.11,.3,0,.72,.03);torus(trim,.19,.035,0,.96,.02)}
+}
+if(t==='b'){
+  cone(main,.22,.31,.62,0,.62,0,theme==='cyber'?8:12);
+  sphere(main,0,1.02,0,.19,.2,.19);
+  if(theme==='cyber'){cone(trim,.045,.2,.42,0,1.31,0,6);box(trim,.32,.07,.08,0,1.14,.18);torus(trim,.2,.035,0,.76,0)}
+  else if(theme==='fantasy'){cone(main,.035,.2,.4,0,1.31,0,5);blade(trim,0,1.35,0,1.3);sphere(trim,0,1.08,.16,.045,.08,.04)}
+  else {cone(trim,.035,.2,.34,0,1.28,0,8);torus(trim,.17,.035,0,1.06,0);box(trim,.06,.2,.06,0,1.32,0)}
+}
+if(t==='q'){
+  cone(main,.12,.34,.76,0,.68,0,theme==='cyber'?8:14);
+  cone(trim,.22,.13,.16,0,1.12,0,12);
+  if(theme==='cyber'){for(let i=0;i<7;i++){let a=i/7*Math.PI*2;blade(trim,Math.cos(a)*.2,1.31,Math.sin(a)*.2,.9)}sphere(trim,0,1.4,0,.09,.12,.09);torus(trim,.27,.035,0,.57,0)}
+  else if(theme==='fantasy'){for(let i=0;i<5;i++){let a=(i/5)*Math.PI*2;cone(trim,.015,.09,.32,Math.cos(a)*.2,1.3,Math.sin(a)*.2,5)}sphere(trim,0,1.45,0,.12,.12,.12);sphere(main,0,.9,.16,.18,.23,.1)}
+  else {for(let i=0;i<5;i++){let a=(i/5)*Math.PI*2;blade(trim,Math.cos(a)*.2,1.3,Math.sin(a)*.2,.85)}sphere(trim,0,1.4,0,.09,.1,.09);torus(trim,.22,.035,0,1.17,0)}
+}
+if(t==='k'){
+  cone(main,.14,.36,.78,0,.68,0,theme==='cyber'?8:14);
+  cone(trim,.25,.15,.14,0,1.13,0,12);
+  if(theme==='cyber'){box(trim,.09,.43,.09,0,1.43,0);box(trim,.38,.09,.09,0,1.49,0);box(trim,.09,.12,.09,0,1.7,0);torus(trim,.3,.035,0,.55,0)}
+  else if(theme==='fantasy'){box(trim,.09,.4,.09,0,1.43,0);box(trim,.38,.09,.09,0,1.55,0);sphere(trim,0,1.7,0,.09,.1,.09);sphere(main,0,.91,.16,.2,.23,.11)}
+  else {box(trim,.1,.4,.1,0,1.43,0);box(trim,.4,.1,.1,0,1.54,0);cone(trim,.08,.12,.16,0,1.72,0,8);torus(trim,.27,.035,0,.56,0)}
+}
+g.position.set(x-3.5,.08,z-3.5);pieces.add(g);
+}
 function draw(){clear(pieces);let b=game.board();for(let r=0;r<8;r++)for(let c=0;c<8;c++){let p=b[r][c];if(p)piece(p.type,p.color,c,r)}}
 function update(){draw();let h=game.history();document.querySelector('#moves').textContent=h.length?h.slice(-5).join(' · '):'—';document.querySelector('#status').textContent=game.isCheckmate()?'CHIẾU HẾT':game.isCheck()?'CHIẾU TƯỚNG':(game.turn()==='w'?'Trắng':'Đen')+' đến lượt';picked=null}
 renderer.domElement.addEventListener('pointerup',e=>{let r=renderer.domElement.getBoundingClientRect();mouse.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(mouse,camera);let hit=ray.intersectObjects(tiles)[0];if(!hit)return;let to=hit.object.userData.square;if(picked){try{if(game.move({from:picked,to,promotion:'q'})){update();return}}catch(err){}}let p=game.get(to);if(p&&p.color===game.turn()){picked=to;document.querySelector('#status').textContent='Đã chọn '+to.toUpperCase()+' · Chọn ô đích'}else picked=null});
