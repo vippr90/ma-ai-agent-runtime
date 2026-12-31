@@ -141,3 +141,42 @@ test("registry review rejects unsafe states", async () => {
   assert.equal(response.status, 400);
   assert.equal((await response.json()).error, "INVALID_REVIEW");
 });
+
+
+test("curated import accepts only a fixed first-party server and leaves it unverified", async () => {
+  const DB = mockDb();
+  let fetched = false;
+  const response = await handleMcpRegistryApi(
+    request("/api/mcp/registry/import-curated", "POST", { catalogId: "twilio-docs" }),
+    { DB }, true,
+    async () => { fetched = true; throw new Error("curated import must not fetch arbitrary URLs"); }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 201);
+  assert.equal(result.serverName, "com.twilio/docs");
+  assert.equal(result.version, "unversioned");
+  assert.equal(result.sourceType, "curated-first-party");
+  assert.equal(result.trustStatus, "unverified");
+  assert.equal(result.connectionStatus, "not_connected");
+  assert.equal(result.executionEnabled, false);
+  assert.equal(fetched, false);
+  const insert = DB.calls.find(call => call.sql.includes("INSERT INTO mcp_registry"));
+  assert.ok(insert);
+  assert.ok(insert.args.includes("https://mcp.twilio.com/docs"));
+  assert.ok(insert.args.includes("https://www.twilio.com/docs/ai/mcp"));
+});
+
+test("curated import rejects unknown IDs and arbitrary endpoint fields", async () => {
+  const DB = mockDb();
+  const unknown = await handleMcpRegistryApi(
+    request("/api/mcp/registry/import-curated", "POST", { catalogId: "unknown" }),
+    { DB }, true
+  );
+  assert.equal(unknown.status, 404);
+  const injected = await handleMcpRegistryApi(
+    request("/api/mcp/registry/import-curated", "POST", { catalogId: "twilio-docs", url: "https://evil.example/mcp" }),
+    { DB }, true
+  );
+  assert.equal(injected.status, 400);
+  assert.equal(DB.calls.some(call => call.sql.includes("INSERT INTO mcp_registry")), false);
+});
