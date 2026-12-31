@@ -68,11 +68,9 @@ async function fetchOfficialServer(serverName, fetchImpl) {
 }
 
 async function callRuntime(env, path, payload) {
-  if (!env?.MA_MCP_RUNTIME?.idFromName || !env?.MA_MCP_RUNTIME?.get) return { ok: false, error: "MCP_RUNTIME_UNAVAILABLE" };
+  if (!env?.MCP_RUNTIME?.fetch) return { ok: false, error: "MCP_RUNTIME_UNAVAILABLE" };
   try {
-    const id = env.MA_MCP_RUNTIME.idFromName("global");
-    const stub = env.MA_MCP_RUNTIME.get(id);
-    const response = await stub.fetch(new Request("https://ma-mcp-runtime.internal" + path, {
+    const response = await env.MCP_RUNTIME.fetch(new Request("https://mcp-runtime.internal" + path, {
       method: payload ? "POST" : "GET",
       headers: payload ? { "content-type": "application/json" } : {},
       ...(payload ? { body: JSON.stringify(payload) } : {})
