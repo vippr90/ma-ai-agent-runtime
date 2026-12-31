@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Lifecycle } from "agents/lifecycle";
 import { MCPClientManager } from "agents/mcp/client";
-import { validMcpRuntimeConnectRequest, sanitizeDiscoveredMcpTools } from "./runtime-utils.js";
+import { isAllowedMcpUrl, validMcpRuntimeConnectRequest, sanitizeDiscoveredMcpTools } from "./runtime-utils.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -19,6 +19,21 @@ async function readJson(request) {
   catch { return { error: "INVALID_JSON" }; }
 }
 
+async function guardedMcpFetch(input, init) {
+  const target = input instanceof Request ? input.url : String(input);
+  if (!isAllowedMcpUrl(target)) throw new Error("MCP URL blocked by MA cloud policy");
+  return fetch(input, init);
+}
+
+class MASafeMCPClientManager extends MCPClientManager {
+  createConnection(id, url, options) {
+    return super.createConnection(id, url, {
+      ...options,
+      transport: { ...options.transport, fetch: guardedMcpFetch }
+    });
+  }
+}
+
 /**
  * Stateful remote MCP client. Only the authenticated parent Worker can invoke it.
  * It discovers tools but never calls them; per-tool approval remains in D1.
@@ -26,7 +41,7 @@ async function readJson(request) {
 export class MAMcpRuntime extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.mcp = new MCPClientManager("ma-core-mcp-runtime", "0.1.0", { env });
+    this.mcp = new MASafeMCPClientManager("ma-core-mcp-runtime", "0.1.0", { env });
     this.lifecycle = Lifecycle.install(this).use(this.mcp);
   }
 
