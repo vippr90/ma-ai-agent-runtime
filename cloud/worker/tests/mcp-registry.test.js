@@ -44,7 +44,10 @@ const activePayload = {
       { type: "streamable-http", url: "https://weather.example/mcp?token=must-not-persist#fragment" },
       { type: "streamable-http", url: "http://insecure.example/mcp" },
       { type: "streamable-http", url: "https://user:pass@private.example/mcp" },
-      { type: "stdio", url: "https://local.example/mcp" }
+      { type: "stdio", url: "https://local.example/mcp" },
+      { type: "streamable-http", url: "https://127.0.0.1/mcp" },
+      { type: "streamable-http", url: "https://localhost/mcp" },
+      { type: "streamable-http", url: "https://[::1]/mcp" }
     ]
   },
   _meta: { "io.modelcontextprotocol.registry/official": { status: "active" } }
