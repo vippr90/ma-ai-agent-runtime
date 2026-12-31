@@ -51,6 +51,10 @@ function fakeDb() {
           return { success: true };
         },
         async first() {
+          if (sql.includes("SELECT id, revoked_at FROM agent_credentials WHERE id = ?")) {
+            const credential = credentials.find(item => item.id === values[0]);
+            return credential ? { id: credential.id, revoked_at: credential.revoked_at } : null;
+          }
           if (sql.includes("JOIN agents")) {
             const c = credentials.find(item => item.id === values[0]);
             const a = c && agents.find(item => item.id === c.agent_id);
@@ -371,6 +375,25 @@ test("Agent daily quota is enforced and denied scope attempts auto-suspend the a
     method: "POST", headers: { authorization: "Bearer " + secondToken, "content-type": "application/json" }, body: JSON.stringify({ prompt: "blocked" })
   });
   assert.equal((await worker.fetch(blocked, env)).status, 401);
+});
+
+test("Credential deletion revokes an existing token immediately", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db, AI: { async run(model) { return { response: model }; } } };
+  const agent = await registerAgent(env, "revocation-test-agent", "worker");
+  const created = await worker.fetch(request("/api/credentials", "POST", { agentId: agent.id }), env);
+  assert.equal(created.status, 201);
+  const credential = await created.json();
+  const call = () => new Request("https://ma.example/api/agent/ai/consult", {
+    method: "POST",
+    headers: { authorization: "Bearer " + credential.token, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "before and after revocation" })
+  });
+  assert.equal((await worker.fetch(call(), env)).status, 200);
+  const revoked = await worker.fetch(request("/api/credentials/" + credential.credential.id, "DELETE"), env);
+  assert.equal(revoked.status, 200);
+  assert.equal((await revoked.json()).status, "revoked");
+  assert.ok(db.credentials[0].revoked_at);
+  assert.equal((await worker.fetch(call(), env)).status, 401);
 });
 
 test("Administrator suspension blocks existing credentials and revocation is permanent", async () => {
