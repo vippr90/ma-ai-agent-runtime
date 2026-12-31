@@ -472,7 +472,7 @@ async function handleApi(request, env) {
     if (!agent) return json({ error: "Register an agent before issuing credentials" }, 400);
     if (agent.status !== "active") return json({ error: "Credentials can only be issued to active agents" }, 409);
     const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 80) : agent.name;
-    const allowedScopes = AGENT_ROLES[agent.role] || [];
+    const allowedScopes = AGENT_ROLE_SCOPES[agent.role] || [];
     const scopes = Array.isArray(body.scopes) ? [...new Set(body.scopes)] : allowedScopes;
     const expiresInDays = Number.isInteger(body.expiresInDays) ? body.expiresInDays : 30;
     if (!scopes.length || scopes.length > CREDENTIAL_SCOPES.length || scopes.some(scope => !allowedScopes.includes(scope))) {
@@ -512,17 +512,17 @@ async function handleApi(request, env) {
     const role = typeof body.role === "string" ? body.role : "";
     const dailyLimit = Number.isInteger(body.dailyLimit) ? body.dailyLimit : ROLE_DEFAULT_LIMITS[role];
     if (!name) return json({ error: "An agent name is required" }, 400);
-    if (!Object.hasOwn(AGENT_ROLES, role)) return json({ error: "Unsupported agent role" }, 400);
+    if (!Object.hasOwn(AGENT_ROLE_SCOPES, role)) return json({ error: "Unsupported agent role" }, 400);
     if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 200) return json({ error: "dailyLimit must be between 1 and 200 requests" }, 400);
     const agentId = id(), timestamp = now();
     await env.DB.prepare("INSERT INTO agents (id, name, role, status, daily_limit, created_at, updated_at, suspension_reason) VALUES (?, ?, ?, 'active', ?, ?, ?, NULL)")
       .bind(agentId, name, role, dailyLimit, timestamp, timestamp).run();
     await recordEvent(env, "agent.registered", agentId + ":" + role);
-    return json({ agent: { id: agentId, name, role, status: "active", dailyLimit, scopes: AGENT_ROLES[role], createdAt: timestamp } }, 201);
+    return json({ agent: { id: agentId, name, role, status: "active", dailyLimit, scopes: AGENT_ROLE_SCOPES[role], createdAt: timestamp } }, 201);
   }
   if (path === "/api/agents" && request.method === "GET") {
     const result = await env.DB.prepare("SELECT id, name, role, status, daily_limit, created_at, updated_at, suspension_reason FROM agents ORDER BY created_at DESC LIMIT 100").all();
-    return json({ agents: (result.results || []).map(row => ({ id: row.id, name: row.name, role: row.role, status: row.status, dailyLimit: row.daily_limit, createdAt: row.created_at, updatedAt: row.updated_at, suspensionReason: row.suspension_reason, scopes: AGENT_ROLES[row.role] || [] })) });
+    return json({ agents: (result.results || []).map(row => ({ id: row.id, name: row.name, role: row.role, status: row.status, dailyLimit: row.daily_limit, createdAt: row.created_at, updatedAt: row.updated_at, suspensionReason: row.suspension_reason, scopes: AGENT_ROLE_SCOPES[row.role] || [] })) });
   }
   if (path.startsWith("/api/agents/") && request.method === "PATCH") {
     const agentId = path.slice("/api/agents/".length);
