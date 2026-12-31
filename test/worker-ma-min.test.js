@@ -51,6 +51,10 @@ function fakeDb() {
           return { success: true };
         },
         async first() {
+          if (sql.includes("SELECT id, revoked_at FROM agent_credentials WHERE id = ?")) {
+            const credential = credentials.find(item => item.id === values[0]);
+            return credential ? { id: credential.id, revoked_at: credential.revoked_at } : null;
+          }
           if (sql.includes("JOIN agents")) {
             const c = credentials.find(item => item.id === values[0]);
             const a = c && agents.find(item => item.id === c.agent_id);
