@@ -16,6 +16,8 @@ import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
 import { evaluateTeamIntelligence } from "./team-intelligence.js";
 import { handleMcpBridge } from "./mcp-bridge.js";
 import { handlePublicMcp } from "./mcp-public.js";
+import { handleMcpRegistryApi } from "./mcp-registry.js";
+
 import { mcpSetupPage } from "./mcp-setup.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
@@ -356,6 +358,10 @@ async function handleApi(request, env) {
   const isAdmin = authorized(request, env);
   const identity = isAdmin ? null : await authenticateAgent(request, env);
   if (!isAdmin && !identity) return json({ error: "Unauthorized" }, 401);
+
+  if (path === "/api/mcp/registry" || path.startsWith("/api/mcp/registry/")) return handleMcpRegistryApi(request, env, isAdmin);
+
+  if (path === "/api/mcp/registry" || path.startsWith("/api/mcp/registry/")) return handleMcpRegistryApi(request, env, isAdmin);
 
   if (path === "/api/system/self-healing") {
     if (!isAdmin) return json({ error: "Admin authorization required" }, 403);
