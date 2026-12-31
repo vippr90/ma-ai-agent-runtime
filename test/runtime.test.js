@@ -77,3 +77,50 @@ test("pending task can be cancelled and cannot later be resumed", async () => {
   assert.equal(runtime.cancel("t-cancel"), false);
   await assert.rejects(() => runtime.resume("t-cancel", { taskId: "t-cancel", toolName: "add", approved: true }), /No task is awaiting approval/);
 });
+
+
+test("declared tool input schema rejects invalid input before policy approval or execution", async () => {
+  const counter = { value: 0 };
+  const tools = new ToolRegistry();
+  tools.register({
+    name: "profile.update",
+    inputSchema: {
+      type: "object",
+      required: ["displayName"],
+      additionalProperties: false,
+      properties: {
+        displayName: { type: "string", minLength: 2, maxLength: 40 },
+        age: { type: "integer", minimum: 0, maximum: 130 }
+      }
+    },
+    execute: input => { counter.value++; return input.displayName; }
+  });
+  const runtime = new AgentRuntime({ tools, policy: new PolicyEngine({ mode: "confirm" }) });
+  const invalid = await runtime.run({ taskId: "schema-invalid", steps: [{ tool: "profile.update", input: { displayName: "A", admin: true } }] });
+  assert.equal(invalid.status, "failed");
+  assert.equal(invalid.error.code, "TOOL_INPUT_INVALID");
+  assert.equal(counter.value, 0);
+  assert.ok(invalid.audit.some(event => event.type === "tool.input_rejected"));
+});
+
+test("valid structured tool input passes schema validation and still requires approval", async () => {
+  const tools = new ToolRegistry();
+  tools.register({
+    name: "profile.update",
+    inputSchema: { type: "object", required: ["displayName"], additionalProperties: false,
+      properties: { displayName: { type: "string", minLength: 2, maxLength: 40 } } },
+    execute: input => input.displayName
+  });
+  const runtime = new AgentRuntime({ tools, policy: new PolicyEngine({ mode: "confirm" }) });
+  const pending = await runtime.run({ taskId: "schema-valid", steps: [{ tool: "profile.update", input: { displayName: "MA" } }] });
+  assert.equal(pending.status, "awaiting_approval");
+  const done = await runtime.resume("schema-valid", { taskId: "schema-valid", toolName: "profile.update", approved: true });
+  assert.equal(done.status, "completed");
+  assert.equal(done.results[0].output, "MA");
+});
+
+test("invalid schemas are rejected during tool registration", () => {
+  const tools = new ToolRegistry();
+  assert.throws(() => tools.register({ name: "bad", inputSchema: { type: "function" }, execute: () => true }), /Unsupported input schema type/);
+  assert.throws(() => tools.register({ name: "bad2", inputSchema: { type: "object", additionalProperties: "no" }, execute: () => true }), /additionalProperties must be boolean/);
+});
