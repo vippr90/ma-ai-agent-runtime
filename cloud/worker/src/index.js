@@ -27,6 +27,7 @@ import { AGENT_ROLE_SCOPES, CREDENTIAL_SCOPES, resolveAgentScopes } from "../../
 import { createMemoryEmbedding, searchMemoryRows } from "./memory-semantic.js";
 export { MAChatRoom } from "./chat-room.js";
 
+
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
@@ -352,6 +353,11 @@ async function handleApi(request, env) {
     });
   }
   if (path.startsWith("/api/chat-room/")) return handleChatRoom(request, env, authorized(request, env));
+  if (path === "/api/mcp/runtime/oauth/callback") {
+    const runtimeId = env.MA_MCP_RUNTIME.idFromName("global");
+    return env.MCP_RUNTIME.fetch(request);
+  }
+
   if (path === "/api/health" && request.method === "GET") {
     return json({ ok: true, service: "ma-cloud-workspace", timestamp: now() });
   }
@@ -361,7 +367,7 @@ async function handleApi(request, env) {
 
   if (path === "/api/mcp/registry" || path.startsWith("/api/mcp/registry/")) return handleMcpRegistryApi(request, env, isAdmin);
 
-  if (path === "/api/mcp/registry" || path.startsWith("/api/mcp/registry/")) return handleMcpRegistryApi(request, env, isAdmin);
+
 
   if (path === "/api/system/self-healing") {
     if (!isAdmin) return json({ error: "Admin authorization required" }, 403);

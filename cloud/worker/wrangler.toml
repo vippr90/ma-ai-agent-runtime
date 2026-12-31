@@ -26,3 +26,7 @@ class_name = "MAChatRoom"
 [[migrations]]
 tag = "ma-chat-room-v1"
 new_sqlite_classes = ["MAChatRoom"]
+
+[[services]]
+binding = "MCP_RUNTIME"
+service = "ma-mcp-runtime"

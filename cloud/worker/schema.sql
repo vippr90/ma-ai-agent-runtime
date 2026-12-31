@@ -361,3 +361,32 @@ CREATE TABLE IF NOT EXISTS mcp_registry (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_registry_trust_updated
   ON mcp_registry(trust_status, updated_at DESC);
+
+
+-- Runtime state is separate from reviewed metadata so connection attempts can be audited.
+CREATE TABLE IF NOT EXISTS mcp_registry_connections (
+  server_name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  runtime_id TEXT NOT NULL,
+  connection_state TEXT NOT NULL DEFAULT 'never_connected' CHECK (connection_state IN ('never_connected', 'connecting', 'ready', 'authenticating', 'failed', 'disconnected', 'metadata_changed')),
+  last_error TEXT,
+  connected_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (server_name, version)
+);
+CREATE TABLE IF NOT EXISTS mcp_registry_tools (
+  server_name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  input_schema_json TEXT NOT NULL,
+  annotations_json TEXT NOT NULL DEFAULT '{}',
+  tool_hash TEXT NOT NULL,
+  approval_status TEXT NOT NULL DEFAULT 'pending' CHECK (approval_status IN ('pending', 'approved', 'blocked')),
+  last_discovered_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (server_name, version, tool_name)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_registry_tools_approval
+  ON mcp_registry_tools(server_name, version, approval_status);

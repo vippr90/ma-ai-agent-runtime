@@ -1,0 +1,9 @@
+{
+  "name": "@ma-ai/mcp-runtime-worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "agents": "0.37.1",
+    "@modelcontextprotocol/client": "2.4.0"
+  }
+}
