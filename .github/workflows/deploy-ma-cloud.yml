@@ -90,8 +90,9 @@ jobs:
           MA_ADMIN_TOKEN: ${{ secrets.MA_ADMIN_TOKEN }}
         run: |
           set -euo pipefail
-          result=$(curl --fail-with-body --silent --show-error --max-time 45 \
+          result=$(curl --silent --show-error --max-time 45 \
             -X POST -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
             -H 'content-type: application/json' \
             "$MCP_RUNTIME_TEST_URL")
+          printf '%s\n' "$result"
           printf '%s' "$result" | jq -e '.ok == true and .server == "twilio-docs-mcp" and .toolCallsExecuted == 0 and .executionEnabled == false and (.tools | index("twilio__search") != null) and (.tools | index("twilio__retrieve") != null)'
