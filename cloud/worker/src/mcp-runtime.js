@@ -32,6 +32,37 @@ export class MAMcpRuntime extends DurableObject {
 
   async onRequest(request) {
     const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname.endsWith("/self-test")) {
+      const serverId = "ma_smoke_twilio_docs";
+      try {
+        const previous = this.mcp.listServers().some(server => server.id === serverId);
+        if (previous) await this.mcp.removeServer(serverId);
+        await this.mcp.registerServer(serverId, {
+          name: "Twilio Docs MCP smoke test",
+          url: "https://mcp.twilio.com/docs",
+          callbackUrl: "https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/runtime/oauth/callback",
+          transport: { type: "streamable-http", requestInit: { redirect: "error" } }
+        });
+        const connection = await this.mcp.connectToServer(serverId);
+        if (connection.state !== "connected") {
+          return json({ ok: false, state: connection.state, error: "TWILIO_MCP_CONNECT_FAILED", toolCallsExecuted: 0 }, 502);
+        }
+        const discovery = await this.mcp.discoverIfConnected(serverId, { timeoutMs: 20000 });
+        if (!discovery?.success) {
+          return json({ ok: false, state: discovery?.state || "failed", error: "TWILIO_MCP_DISCOVERY_FAILED", toolCallsExecuted: 0 }, 502);
+        }
+        const names = this.mcp.listTools({ serverId }).map(tool => tool.name).sort();
+        const expected = ["twilio__retrieve", "twilio__search"];
+        if (!expected.every(name => names.includes(name))) {
+          return json({ ok: false, state: "unexpected_tools", tools: names, toolCallsExecuted: 0 }, 502);
+        }
+        return json({ ok: true, server: "twilio-docs-mcp", tools: names, toolCallsExecuted: 0, executionEnabled: false });
+      } catch {
+        return json({ ok: false, error: "TWILIO_MCP_SMOKE_TEST_FAILED", toolCallsExecuted: 0 }, 502);
+      } finally {
+        try { await this.mcp.removeServer(serverId); } catch { /* Best-effort cleanup of the temporary probe. */ }
+      }
+    }
     if (request.method === "GET" && url.pathname.endsWith("/status")) {
       await this.mcp.waitForConnections({ timeout: 10000 });
       const servers = this.mcp.listServers().map(server => ({
