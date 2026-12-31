@@ -41,7 +41,7 @@ export class MAMcpRuntime extends DurableObject {
           name: "Twilio Docs MCP smoke test",
           url: "https://mcp.twilio.com/docs",
           callbackUrl: "https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/runtime/oauth/callback",
-          transport: { type: "streamable-http", requestInit: { redirect: "error" } }
+          transport: { type: "streamable-http" }
         });
         const connection = await this.mcp.connectToServer(serverId);
         if (connection.state !== "connected") {
@@ -89,7 +89,7 @@ export class MAMcpRuntime extends DurableObject {
             name: body.name.trim(),
             url: body.url,
             callbackUrl: body.callbackUrl,
-            transport: { type: "streamable-http", requestInit: { redirect: "error" } }
+            transport: { type: "streamable-http" }
           });
         }
         const connection = await this.mcp.connectToServer(body.id);
