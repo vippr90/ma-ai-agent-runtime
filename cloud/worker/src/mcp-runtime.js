@@ -34,6 +34,7 @@ export class MAMcpRuntime extends DurableObject {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname.endsWith("/self-test")) {
       const serverId = "ma_smoke_twilio_docs";
+      let toolCallsExecuted = 0;
       try {
         const previous = this.mcp.listServers().some(server => server.id === serverId);
         if (previous) await this.mcp.removeServer(serverId);
@@ -56,10 +57,29 @@ export class MAMcpRuntime extends DurableObject {
         if (!expected.every(name => names.includes(name))) {
           return json({ ok: false, state: "unexpected_tools", tools: names, toolCallsExecuted: 0 }, 502);
         }
-        return json({ ok: true, server: "twilio-docs-mcp", tools: names, toolCallsExecuted: 0, executionEnabled: false });
+        // Twilio documents this endpoint as public, anonymous, and read-only.
+        // Exercise only its documentation-search tool; never invoke a Twilio API.
+        toolCallsExecuted = 1;
+        const toolResult = await this.mcp.callTool({
+          serverId,
+          name: "twilio__search",
+          arguments: { query: "Twilio Programmable Messaging SMS API documentation" }
+        });
+        const toolCallSucceeded = toolResult?.isError !== true
+          && Array.isArray(toolResult?.content)
+          && toolResult.content.length > 0;
+        return json({
+          ok: toolCallSucceeded,
+          server: "twilio-docs-mcp",
+          tools: names,
+          toolCallsExecuted,
+          toolCallName: "twilio__search",
+          toolCallSucceeded,
+          executionEnabled: false
+        }, toolCallSucceeded ? 200 : 502);
       } catch (error) {
         const message = error instanceof Error ? error.message.slice(0, 300) : "TWILIO_MCP_SMOKE_TEST_FAILED";
-        return json({ ok: false, error: message, toolCallsExecuted: 0 }, 502);
+        return json({ ok: false, error: message, toolCallsExecuted }, 502);
       } finally {
         try { await this.mcp.removeServer(serverId); } catch { /* Best-effort cleanup of the temporary probe. */ }
       }

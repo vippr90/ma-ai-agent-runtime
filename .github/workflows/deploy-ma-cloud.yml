@@ -95,4 +95,4 @@ jobs:
             -H 'content-type: application/json' \
             "$MCP_RUNTIME_TEST_URL")
           printf '%s\n' "$result"
-          printf '%s' "$result" | jq -e '.ok == true and .server == "twilio-docs-mcp" and .toolCallsExecuted == 0 and .executionEnabled == false and (.tools | index("twilio__search") != null) and (.tools | index("twilio__retrieve") != null)'
+          printf '%s' "$result" | jq -e '.ok == true and .server == "twilio-docs-mcp" and .toolCallsExecuted == 1 and .toolCallName == "twilio__search" and .toolCallSucceeded == true and .executionEnabled == false and (.tools | index("twilio__search") != null) and (.tools | index("twilio__retrieve") != null)'
