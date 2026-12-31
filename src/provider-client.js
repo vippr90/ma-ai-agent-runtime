@@ -95,7 +95,19 @@ export class AIProviderClient {
   }
 
   #extract(data) {
-    if (this.type === "cloudflare-workers-ai") return (typeof data === "string" ? data : data?.response ?? data?.result?.response)?.trim();
+    if (this.type === "cloudflare-workers-ai") {
+      if (typeof data === "string") return data.trim();
+      const legacy = data?.response ?? data?.result?.response;
+      if (typeof legacy === "string" && legacy.trim()) return legacy.trim();
+      const message = data?.choices?.[0]?.message ?? data?.result?.choices?.[0]?.message;
+      const content = message?.content;
+      if (typeof content === "string") return content.trim();
+      if (Array.isArray(content)) {
+        return content.filter(part => part && (part.type === "text" || typeof part.text === "string"))
+          .map(part => typeof part === "string" ? part : part.text || "").join("\n").trim();
+      }
+      return "";
+    }
     if (this.type === "ollama") return data.message?.content?.trim();
     if (this.type === "anthropic") return data.content?.filter(part => part.type === "text").map(part => part.text).join("\n").trim();
     if (this.type === "gemini") return data.candidates?.[0]?.content?.parts?.map(part => part.text ?? "").join("\n").trim();
