@@ -11,7 +11,7 @@ const TOOLS = Object.freeze([{
   inputSchema: {
     type: "object",
     properties: {
-      query: { type: "string", minLength: 2, maxLength: 80, description: "Substring to search in MCP server names." },
+      query: { type: "string", minLength: 3, maxLength: 80, description: "Substring to search in MCP server names." },
       limit: { type: "integer", minimum: 1, maximum: 10, default: 5 }
     },
     required: ["query"],
@@ -53,6 +53,28 @@ async function readLimited(request) {
     offset += chunk.byteLength;
   }
   return new TextDecoder().decode(bytes);
+}
+
+
+async function enforceRegistryRateLimit(request, env) {
+  if (!env?.DB?.prepare) return { ok: false, unavailable: true };
+  const address = (request.headers.get("cf-connecting-ip") || "unknown").trim().slice(0, 64);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("ma-public-registry:" + address));
+  const clientHash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  const timestamp = Date.now();
+  try {
+    const row = await env.DB.prepare(
+      "INSERT INTO public_mcp_rate_limits (client_hash, window_started_at, request_count) VALUES (?, ?, 1) " +
+      "ON CONFLICT(client_hash) DO UPDATE SET " +
+      "request_count = CASE WHEN public_mcp_rate_limits.window_started_at <= ? THEN 1 ELSE public_mcp_rate_limits.request_count + 1 END, " +
+      "window_started_at = CASE WHEN public_mcp_rate_limits.window_started_at <= ? THEN excluded.window_started_at ELSE public_mcp_rate_limits.window_started_at END " +
+      "RETURNING request_count"
+    ).bind(clientHash, timestamp, timestamp - 60000, timestamp - 60000).first();
+    await env.DB.prepare("DELETE FROM public_mcp_rate_limits WHERE window_started_at < ?").bind(timestamp - 60000).run();
+    return { ok: Number(row?.request_count) <= 15 };
+  } catch {
+    return { ok: false, unavailable: true };
+  }
 }
 
 async function searchOfficialRegistry(query, limit, fetchImpl) {
@@ -146,7 +168,7 @@ export async function handlePublicMcp(request, env = {}, fetchImpl = fetch) {
       protocolVersion: version,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "ma-core-mcp-public", version: "1.0.0" },
-      instructions: "Anonymous read-only public endpoint. Only ma_public_status is available. Private MA Core data and all write or execution actions remain on the authenticated bridge."
+      instructions: "Anonymous read-only public endpoint. Read-only public tools: ma_public_status and ma_mcp_registry_search. Registry search returns unverified metadata only. Private MA Core data and all write or execution actions remain on the authenticated bridge."
     } }, 200, version);
   }
   if (message.method === "ping") return json({ jsonrpc: "2.0", id: message.id, result: {} }, 200, protocolHeader);
@@ -157,10 +179,23 @@ export async function handlePublicMcp(request, env = {}, fetchImpl = fetch) {
     if (name === "ma_mcp_registry_search") {
       if (!args || typeof args !== "object" || Array.isArray(args)
           || Object.keys(args).some(key => !["query", "limit"].includes(key))
-          || typeof args.query !== "string" || args.query.trim().length < 2 || args.query.trim().length > 80
+          || typeof args.query !== "string" || args.query.trim().length < 3 || args.query.trim().length > 80
           || (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 10))) {
         return json({ jsonrpc: "2.0", id: message.id, result: {
-          content: [{ type: "text", text: JSON.stringify({ error: "INVALID_TOOL_ARGUMENTS", message: "Provide a query of 2–80 characters and an optional integer limit from 1 to 10." }) }],
+          content: [{ type: "text", text: JSON.stringify({ error: "INVALID_TOOL_ARGUMENTS", message: "Provide a query of 3–80 characters and an optional integer limit from 1 to 10." }) }],
+          isError: true
+        } }, 200, protocolHeader);
+      }
+      const rate = await enforceRegistryRateLimit(request, env);
+      if (rate.unavailable) {
+        return json({ jsonrpc: "2.0", id: message.id, result: {
+          content: [{ type: "text", text: JSON.stringify({ error: "RATE_LIMIT_UNAVAILABLE", message: "Registry search is temporarily unavailable because its safety limiter could not be checked." }) }],
+          isError: true
+        } }, 200, protocolHeader);
+      }
+      if (!rate.ok) {
+        return json({ jsonrpc: "2.0", id: message.id, result: {
+          content: [{ type: "text", text: JSON.stringify({ error: "RATE_LIMITED", retryAfterSeconds: 60, message: "Registry search limit reached. Try again in about one minute." }) }],
           isError: true
         } }, 200, protocolHeader);
       }
@@ -187,7 +222,7 @@ export async function handlePublicMcp(request, env = {}, fetchImpl = fetch) {
         service: "ma-core-mcp-public",
         status: "available",
         access: "anonymous-read-only",
-        exposedTools: ["ma_public_status"],
+        exposedTools: ["ma_public_status", "ma_mcp_registry_search"],
         privateOperations: "authenticated-bridge-only",
         checkedAt: new Date().toISOString()
       }) }]
