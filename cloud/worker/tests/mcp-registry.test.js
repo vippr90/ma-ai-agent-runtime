@@ -1,0 +1,136 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { handleMcpRegistryApi } from "../src/mcp-registry.js";
+
+function mockDb({ trustStatus = "unverified", rows = [] } = {}) {
+  const calls = [];
+  return {
+    calls,
+    prepare(sql) {
+      return {
+        bind(...args) {
+          calls.push({ sql, args });
+          return {
+            async run() { return { success: true, meta: { changes: 1 } }; },
+            async first() {
+              if (sql.includes("SELECT trust_status FROM mcp_registry")) return { trust_status: trustStatus };
+              return null;
+            },
+            async all() { return { results: rows }; }
+          };
+        }
+      };
+    }
+  };
+}
+
+function request(path, method = "GET", body) {
+  return new Request("https://ma.example" + path, {
+    method,
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  });
+}
+
+const activePayload = {
+  server: {
+    name: "io.github/example-weather",
+    version: "1.2.3",
+    title: "Weather MCP",
+    description: "Weather information",
+    remotes: [
+      { type: "streamable-http", url: "https://weather.example/mcp?token=must-not-persist#fragment" },
+      { type: "streamable-http", url: "http://insecure.example/mcp" },
+      { type: "streamable-http", url: "https://user:pass@private.example/mcp" },
+      { type: "stdio", url: "https://local.example/mcp" }
+    ]
+  },
+  _meta: { "io.modelcontextprotocol.registry/official": { status: "active" } }
+};
+
+test("private MCP registry rejects non-admin callers", async () => {
+  let fetched = false;
+  const response = await handleMcpRegistryApi(request("/api/mcp/registry/import", "POST", { serverName: "io.github/example-weather" }), { DB: mockDb() }, false, async () => { fetched = true; });
+  assert.equal(response.status, 403);
+  assert.equal(fetched, false);
+});
+
+test("registry import fetches only official metadata and stores sanitized HTTPS remotes", async () => {
+  const DB = mockDb();
+  let requestedUrl = "";
+  const response = await handleMcpRegistryApi(
+    request("/api/mcp/registry/import", "POST", { serverName: "io.github/example-weather" }),
+    { DB }, true,
+    async url => {
+      requestedUrl = String(url);
+      return new Response(JSON.stringify(activePayload), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 201);
+  assert.equal(result.trustStatus, "unverified");
+  assert.equal(result.connectionStatus, "not_connected");
+  assert.match(requestedUrl, /^https:\/\/registry\.modelcontextprotocol\.io\/v0\.1\/servers\/io\.github%2Fexample-weather\/versions\/latest$/);
+  const insert = DB.calls.find(call => call.sql.includes("INSERT INTO mcp_registry"));
+  assert.ok(insert);
+  const storedRemotes = JSON.parse(insert.args[4]);
+  assert.deepEqual(storedRemotes, [{ type: "streamable-http", endpoint: "https://weather.example/mcp" }]);
+  assert.equal(JSON.stringify(storedRemotes).includes("must-not-persist"), false);
+});
+
+test("registry import rejects arbitrary URLs and malformed names before fetching", async () => {
+  let fetched = false;
+  const DB = mockDb();
+  const response = await handleMcpRegistryApi(request("/api/mcp/registry/import", "POST", { serverName: "https://evil.example/mcp" }), { DB }, true, async () => { fetched = true; });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "INVALID_SERVER_NAME");
+  assert.equal(fetched, false);
+});
+
+test("registry import refuses inactive official entries", async () => {
+  const DB = mockDb();
+  const response = await handleMcpRegistryApi(
+    request("/api/mcp/registry/import", "POST", { serverName: "io.github/example-weather" }),
+    { DB }, true,
+    async () => new Response(JSON.stringify({ ...activePayload, _meta: { "io.modelcontextprotocol.registry/official": { status: "deleted" } } }), { status: 200 })
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "MCP_SERVER_NOT_ACTIVE_OR_IDENTITY_MISMATCH");
+  assert.equal(DB.calls.some(call => call.sql.includes("INSERT INTO mcp_registry")), false);
+});
+
+test("registry listing parses remotes and exposes the disconnected policy", async () => {
+  const DB = mockDb({ rows: [{
+    server_name: "io.github/example-weather", version: "1.2.3", title: "Weather MCP",
+    description: "Weather information", remotes_json: JSON.stringify([{ type: "streamable-http", endpoint: "https://weather.example/mcp" }]),
+    source_url: "https://registry.modelcontextprotocol.io", manifest_hash: "abc",
+    trust_status: "unverified", review_reason: null, reviewed_at: null, discovered_at: "2027-01-01T00:00:00.000Z",
+    updated_at: "2027-01-01T00:00:00.000Z", connection_status: "not_connected"
+  }] });
+  const response = await handleMcpRegistryApi(request("/api/mcp/registry"), { DB }, true);
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.servers[0].remotes[0].endpoint, "https://weather.example/mcp");
+  assert.equal("remotes_json" in result.servers[0], false);
+  assert.match(result.policy, /all entries remain disconnected/);
+});
+
+test("admin review changes trust metadata but never connects the MCP server", async () => {
+  const DB = mockDb();
+  const path = "/api/mcp/registry/" + encodeURIComponent("io.github/example-weather") + "/1.2.3/review";
+  const response = await handleMcpRegistryApi(request(path, "POST", { trustStatus: "approved", reason: "Metadata reviewed" }), { DB }, true);
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.trustStatus, "approved");
+  assert.equal(result.connectionStatus, "not_connected");
+  assert.match(result.note, /does not connect to or execute/);
+  assert.ok(DB.calls.some(call => call.sql.includes("UPDATE mcp_registry SET trust_status")));
+});
+
+test("registry review rejects unsafe states", async () => {
+  const DB = mockDb();
+  const path = "/api/mcp/registry/" + encodeURIComponent("io.github/example-weather") + "/1.2.3/review";
+  const response = await handleMcpRegistryApi(request(path, "POST", { trustStatus: "connected" }), { DB }, true);
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "INVALID_REVIEW");
+});
