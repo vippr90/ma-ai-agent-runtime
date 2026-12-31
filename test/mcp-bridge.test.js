@@ -17,15 +17,18 @@ const makeRequest = (message, options = {}) => new Request("https://ma.example/a
   },
   body: options.raw ?? JSON.stringify(message)
 });
-const dependencies = (overrides = {}) => ({
-  authenticateAgent: async () => agent,
-  hasScope: (identity, scope) => identity.scopes.includes(scope),
-  callApi: async (path, method, body, idempotencyKey) => {
-    dependencies.lastCall = { path, method, body, idempotencyKey };
+const dependencies = (overrides = {}) => {
+  const deps = {
+    authenticateAgent: async () => agent,
+    hasScope: (identity, scope) => identity.scopes.includes(scope),
+    ...overrides
+  };
+  deps.callApi ||= async (path, method, body, idempotencyKey) => {
+    deps.lastCall = { path, method, body, idempotencyKey };
     return Response.json({ accepted: true, path, body });
-  },
-  ...overrides
-});
+  };
+  return deps;
+};
 
 test("MCP initialize negotiates a supported stateless protocol version", async () => {
   const response = await handleMcpBridge(makeRequest({
