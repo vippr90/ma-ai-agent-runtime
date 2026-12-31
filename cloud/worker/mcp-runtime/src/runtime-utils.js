@@ -6,13 +6,13 @@ export function isAllowedMcpUrl(value) {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password) return false;
-    const host = url.hostname.toLowerCase().replace(/\\.$/, "");
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
     if (!host.includes(".") || host === "localhost" || host.endsWith(".localhost")
         || host.endsWith(".internal") || host.endsWith(".local") || host.endsWith(".lan")
         || host.endsWith(".home") || host.endsWith(".test")) return false;
     // Reject all IP literals in this cloud-first connector. The MCP SDK has
     // its own SSRF checks, but allows loopback for local development.
-    if (host.startsWith("[") || /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host)) return false;
+    if (host.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
     return true;
   } catch { return false; }
 }
