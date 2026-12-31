@@ -220,6 +220,7 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
     const remote = safeParseRemotes(server.remotes_json).find(item => item.type === "streamable-http" && typeof item.endpoint === "string");
     if (!remote) return json({ error: "NO_SUPPORTED_STREAMABLE_HTTP_REMOTE" }, 422);
     const runtimeId = "mcp_" + (await sha256(serverName + "@" + version)).slice(0, 32);
+    await env.DB.prepare("UPDATE mcp_registry SET connection_status = 'not_connected', updated_at = ? WHERE server_name = ? AND version = ?").bind(new Date().toISOString(), serverName, version).run();
     await saveConnectionState(env, serverName, version, runtimeId, "connecting");
     const runtime = await callRuntime(env, "/connect", {
       id: runtimeId, name: server.title || serverName, url: remote.endpoint,
@@ -302,7 +303,7 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
     }
     const serverName = decodeURIComponent(review[1]);
     const version = decodeURIComponent(review[2]);
-    const existing = await env.DB.prepare("SELECT trust_status FROM mcp_registry WHERE server_name = ? AND version = ?").bind(serverName, version).first();
+    const existing = await env.DB.prepare("SELECT trust_status, connection_status FROM mcp_registry WHERE server_name = ? AND version = ?").bind(serverName, version).first();
     if (!existing) return json({ error: "MCP_SERVER_NOT_FOUND" }, 404);
     const reason = (body.reason || "").trim().slice(0, MAX_REASON);
     const timestamp = new Date().toISOString();
@@ -318,7 +319,7 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
     await audit(env, "mcp.registry.reviewed", serverName + "@" + version + ":" + body.trustStatus);
     return json({
       serverName, version, trustStatus: body.trustStatus,
-      connectionStatus: body.trustStatus === "blocked" ? "disabled" : "not_connected", reviewedAt: timestamp,
+      connectionStatus: body.trustStatus === "blocked" ? "disabled" : (existing.connection_status || "not_connected"), reviewedAt: timestamp,
       note: "Review changes metadata trust only. It does not connect to or execute this MCP server."
     });
   }
