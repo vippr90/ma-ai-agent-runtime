@@ -547,3 +547,16 @@ test("non-supervisor agents cannot use delegated task bridge routes", async () =
   assert.equal((await worker.fetch(read, env)).status, 403);
   assert.equal((await worker.fetch(dispatch, env)).status, 403);
 });
+
+test("MCP credential setup page is served without exposing or requiring admin credentials", async () => {
+  const response = await worker.fetch(new Request("https://ma.example/mcp-setup"), {});
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\/html/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.match(response.headers.get("content-security-policy"), /connect-src 'self'/);
+  const html = await response.text();
+  assert.match(html, /MA Core · Kết nối MCP/);
+  assert.match(html, /tasks:dispatch/);
+  assert.match(html, /tasks:read/);
+  assert.match(html, /api\/mcp/);
+});

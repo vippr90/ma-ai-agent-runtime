@@ -15,6 +15,8 @@ The endpoint accepts only an active MA agent credential belonging to an agent wi
 
 It does not accept the MA administrator token. It never exposes credential, agent-management, memory-write, phone-control, arbitrary URL, shell, or general API tools. Calls are routed through the existing Worker authorization checks, so credential revocation and agent suspension take effect immediately.
 
+Create a dedicated credential using the browser setup page at `https://ma-cloud-workspace.vippr90.workers.dev/mcp-setup`. Enter the MA Admin Token directly into that HTTPS page; it is held only in page memory and cleared after the request. The page finds an active supervisor (or creates one if none exists), issues a 30-day credential with only the two scopes above, and rotates an earlier active credential named `MA MCP Bridge` after the replacement succeeds. The one-time token is shown for copying and is never sent to this chat.
+
 Create a dedicated credential using the administrator API:
 
 1. Use `GET /api/agents` with the administrator bearer token and locate an active supervisor agent. If no supervisor exists, create one with `POST /api/agents` and body `{"name":"MA MCP Supervisor","role":"supervisor","dailyLimit":100}`.

@@ -143,7 +143,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Never commit API keys, access tokens, pe
 
 ## Multi-AI Workforce\n\nThe administrator-only `POST /api/team/dispatch` endpoint assigns an objective to four distinct active specialist agents (researcher, analyst, worker and supervisor), verifies the dependency graph, and queues a durable collaboration task for the existing Cloudflare scheduler. The companion `POST /api/team/auto-dispatch` endpoint uses a deterministic, no-inference classifier to keep bounded requests on a single-agent path and automatically queue complex or higher-impact objectives for the team. Each phase uses the existing MA-MIN provider configuration and per-agent quotas; no paid provider or new service is enabled. See [MA Multi-AI Workforce](docs/MA-MULTI-AI-WORKFORCE.md).\n\n## MA Core MCP Bridge
 
-The Cloud Worker exposes a stateless, supervisor-only MCP endpoint for dispatching team objectives and reading task progress. It uses an allowlist of five tools, requires dedicated `tasks:dispatch` and `tasks:read` credential scopes, and never accepts the administrator token. See [MA Core MCP Bridge](docs/MA-CORE-MCP-BRIDGE.md) for protocol, security and credential setup.
+The Cloud Worker exposes a stateless, supervisor-only MCP endpoint for dispatching team objectives and reading task progress. It uses an allowlist of five tools, requires dedicated `tasks:dispatch` and `tasks:read` credential scopes, and never accepts the administrator token. Open `/mcp-setup` on the deployed Worker to create/rotate the limited credential, then see [MA Core MCP Bridge](docs/MA-CORE-MCP-BRIDGE.md) for protocol, security and client setup.
 
 ## Self-Healing Intelligence
 
