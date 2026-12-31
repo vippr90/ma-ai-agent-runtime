@@ -308,3 +308,14 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_memory_embeddings_model ON memory_embeddings(model);
+
+
+-- Short-lived anonymous MCP registry-search rate-limit counters.
+-- Client addresses are stored only as SHA-256 hashes and expired buckets are pruned on use.
+CREATE TABLE IF NOT EXISTS public_mcp_rate_limits (
+  client_hash TEXT PRIMARY KEY,
+  window_started_at INTEGER NOT NULL,
+  request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_public_mcp_rate_limits_window
+  ON public_mcp_rate_limits(window_started_at);
