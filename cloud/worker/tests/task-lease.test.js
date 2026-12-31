@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { claimTaskStep, reserveAgentQuota } from "../src/task-lease.js";
+import { claimTaskStep, reserveAgentQuota, completeTaskStep } from "../src/task-lease.js";
 
 function fakeDb({ changes = 1, first = { request_count: 1 } } = {}) {
   const calls = [];
@@ -75,4 +75,35 @@ test("quota reservation returns null when the conditional insert cannot reserve 
 test("lease helpers reject incomplete identities", async () => {
   await assert.rejects(claimTaskStep({}, {}), /D1, taskId, stepId and leaseToken are required/);
   await assert.rejects(reserveAgentQuota({}, {}), /D1, task\/step\/lease\/agent identifiers/);
+});
+
+test("provider output is committed only under the same unexpired lease", async () => {
+  const DB = fakeDb({ changes: 1 });
+  const completed = await completeTaskStep({ DB }, {
+    taskId: "task-1", stepId: "step-1", leaseToken: "lease-a",
+    outputJson: JSON.stringify({ answer: "verified" }),
+    timestamp: "2027-01-01T00:00:00.000Z"
+  });
+  assert.equal(completed, true);
+  assert.match(DB.calls[0].sql, /status = 'running'/);
+  assert.match(DB.calls[0].sql, /lease_token = \\?/);
+  assert.match(DB.calls[0].sql, /lease_until > \\?/);
+  assert.deepEqual(DB.calls[0].values, [
+    JSON.stringify({ answer: "verified" }), "2027-01-01T00:00:00.000Z",
+    "step-1", "task-1", "task-1", "lease-a", "2027-01-01T00:00:00.000Z"
+  ]);
+});
+
+test("late provider output is discarded after lease expiry or takeover", async () => {
+  const DB = fakeDb({ changes: 0 });
+  const completed = await completeTaskStep({ DB }, {
+    taskId: "task-1", stepId: "step-1", leaseToken: "stale-lease",
+    outputJson: JSON.stringify({ answer: "late" }),
+    timestamp: "2027-01-01T00:06:00.000Z"
+  });
+  assert.equal(completed, false);
+});
+
+test("completion helper rejects incomplete input", async () => {
+  await assert.rejects(completeTaskStep({}, {}), /D1, taskId, stepId, leaseToken and outputJson are required/);
 });
