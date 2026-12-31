@@ -1,0 +1,12 @@
+name = "ma-mcp-runtime"
+main = "src/index.js"
+compatibility_date = "2026-12-13"
+workers_dev = false
+
+[[durable_objects.bindings]]
+name = "MA_MCP_RUNTIME"
+class_name = "MAMcpRuntime"
+
+[[migrations]]
+tag = "ma-mcp-runtime-v1"
+new_sqlite_classes = ["MAMcpRuntime"]
