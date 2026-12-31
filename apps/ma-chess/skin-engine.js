@@ -8,11 +8,13 @@ const packs = {
 };
 function applySkin(id) {
   const pack = packs[id] || packs.classic;
+  id = packs[id] ? id : "classic";
   document.documentElement.dataset.skin = id;
   if (pack.css) link.href = pack.css;
   else link.removeAttribute("href");
   select.value = id;
   status.textContent = pack.label + " skin đang hoạt động";
+  document.dispatchEvent(new Event("ma-chess-skin-change"));
   try { localStorage.setItem("ma-chess-skin", id); } catch {}
 }
 let saved = "classic";
