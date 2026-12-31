@@ -48,7 +48,7 @@ export class AIProviderClient {
         // GLM-4.7-Flash enables extended reasoning by default. In bounded
         // orchestration steps that can consume the output budget before
         // producing answer content, so request concise non-thinking mode.
-        if (this.model === "@cf/zai-org/glm-4.7-flash") {
+        if (this.model === "@cf/zai-org/glm-4.7-flash" || this.model === "@cf/google/gemma-4-26b-a4b-it") {
           inputs.chat_template_kwargs = { enable_thinking: false };
         }
         const result = await this.ai.run(this.model, inputs);
