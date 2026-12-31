@@ -16,6 +16,7 @@ import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
 import { evaluateTeamIntelligence } from "./team-intelligence.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
+import { insertTaskOnce, readIdempotencyKey } from "./idempotency.js";
 export { MAChatRoom } from "./chat-room.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -855,6 +856,8 @@ async function handleApi(request, env) {
   if ((path === "/api/team/dispatch" || path === "/api/team/auto-dispatch") && request.method === "POST") {
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const idempotency = readIdempotencyKey(request);
+    if (!idempotency.valid) return json({ error: idempotency.error }, 400);
     const objective = typeof body.objective === "string" ? body.objective.trim() : "";
     const title = typeof body.title === "string" && body.title.trim()
       ? body.title.trim().slice(0, 200) : objective.slice(0, 200);
@@ -880,8 +883,18 @@ async function handleApi(request, env) {
     const checkedConfig = validateTaskConfig({ providers: body.providers, minResponses: body.minResponses }, availableProviders);
     if (!checkedConfig.valid) return json({ error: checkedConfig.error }, 400);
     const timestamp = now(), taskId = id();
-    await env.DB.prepare("INSERT INTO tasks (id, title, description, status, created_at, updated_at, orchestrated, config_json, result_summary, lease_until) VALUES (?, ?, ?, 'queued', ?, ?, 1, ?, NULL, NULL)")
-      .bind(taskId, title || "MA Multi-AI Team Task", description, timestamp, timestamp, JSON.stringify(checkedConfig.config)).run();
+    const taskTitle = title || "MA Multi-AI Team Task";
+    const payloadJson = JSON.stringify({ endpoint: path, objective, title: taskTitle, description, config: checkedConfig.config });
+    const insertion = await insertTaskOnce(env, {
+      id: taskId, title: taskTitle, description, timestamp, orchestrated: 1,
+      configJson: JSON.stringify(checkedConfig.config),
+      idempotencyKey: idempotency.key, payloadJson
+    });
+    if (insertion.conflict) return json({ error: "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD", taskId: insertion.task.id }, 409);
+    if (insertion.replayed) return json({
+      task: { id: insertion.task.id, title: insertion.task.title, status: insertion.task.status, replayed: true },
+      replayed: true, execution: "existing_task"
+    }, 200);
     for (let index = 0; index < team.steps.length; index++) {
       const step = team.steps[index];
       await env.DB.prepare("INSERT INTO task_steps (id, task_id, sequence_no, agent_id, instruction, depends_on_json, status, attempts, output_json, error_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, NULL, NULL, ?, ?)")
@@ -903,6 +916,8 @@ async function handleApi(request, env) {
   if (path === "/api/tasks" && request.method === "POST") {
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON" }, 400); }
+    const idempotency = readIdempotencyKey(request);
+    if (!idempotency.valid) return json({ error: idempotency.error }, 400);
     const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
     const description = typeof body.description === "string" ? body.description.slice(0, 5000) : "";
     const steps = Array.isArray(body.steps) ? body.steps : [];
@@ -921,8 +936,20 @@ async function handleApi(request, env) {
     }
     const timestamp = now(), taskId = id();
     const config = checkedConfig.config;
-    await env.DB.prepare("INSERT INTO tasks (id, title, description, status, created_at, updated_at, orchestrated, config_json, result_summary, lease_until) VALUES (?, ?, ?, 'queued', ?, ?, 1, ?, NULL, NULL)")
-      .bind(taskId, title, description, timestamp, timestamp, JSON.stringify(config)).run();
+    const normalizedSteps = steps.map(step => ({
+      agentId: step.agentId, instruction: step.instruction.trim(), dependsOn: step.dependsOn || []
+    }));
+    const payloadJson = JSON.stringify({ endpoint: path, title, description, steps: normalizedSteps, config });
+    const insertion = await insertTaskOnce(env, {
+      id: taskId, title, description, timestamp, orchestrated: 1,
+      configJson: JSON.stringify(config),
+      idempotencyKey: idempotency.key, payloadJson
+    });
+    if (insertion.conflict) return json({ error: "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD", taskId: insertion.task.id }, 409);
+    if (insertion.replayed) return json({
+      task: { id: insertion.task.id, title: insertion.task.title, description: insertion.task.description, status: insertion.task.status, replayed: true },
+      replayed: true, execution: "existing_task"
+    }, 200);
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
       await env.DB.prepare("INSERT INTO task_steps (id, task_id, sequence_no, agent_id, instruction, depends_on_json, status, attempts, output_json, error_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, NULL, NULL, ?, ?)")
