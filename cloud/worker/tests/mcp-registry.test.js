@@ -12,7 +12,7 @@ function mockDb({ trustStatus = "unverified", rows = [] } = {}) {
         return {
           async run() { return { success: true, meta: { changes: 1 } }; },
           async first() {
-            if (sql.includes("SELECT trust_status FROM mcp_registry")) return { trust_status: trustStatus };
+            if (sql.includes("SELECT trust_status")) return { trust_status: trustStatus, connection_status: "not_connected" };
             return null;
           },
           async all() { return { results: rows }; }
