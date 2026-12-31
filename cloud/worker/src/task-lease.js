@@ -44,3 +44,23 @@ export async function reserveAgentQuota(env, {
     "WHERE request_count < ? RETURNING request_count"
   ).bind(agentId, usageDate, taskId, leaseToken, timestamp, stepId, Number(dailyLimit)).first();
 }
+
+/**
+ * Persist provider output only while the same unexpired lease still owns
+ * the running step. A late provider response from a stale worker is discarded.
+ */
+export async function completeTaskStep(env, {
+  taskId, stepId, leaseToken, outputJson,
+  timestamp = new Date().toISOString()
+} = {}) {
+  if (!env?.DB?.prepare || !taskId || !stepId || !leaseToken || typeof outputJson !== "string") {
+    throw new TypeError("D1, taskId, stepId, leaseToken and outputJson are required");
+  }
+  const result = await env.DB.prepare(
+    "UPDATE task_steps SET status = 'completed', output_json = ?, error_code = NULL, updated_at = ? " +
+    "WHERE id = ? AND task_id = ? AND status = 'running' " +
+    "AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND lease_token = ? " +
+    "AND status = 'running' AND lease_until > ?)"
+  ).bind(outputJson, timestamp, stepId, taskId, taskId, leaseToken, timestamp).run();
+  return changedRows(result) === 1;
+}
