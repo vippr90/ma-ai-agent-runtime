@@ -179,6 +179,7 @@ function updateInfo(){
 document.querySelector("#undo").addEventListener("click",()=>{game.undo();last=null;selected=null;targets=[];render();});
 document.querySelector("#reset").addEventListener("click",()=>{game.reset();last=null;selected=null;targets=[];render();});
 document.querySelector("#flip").addEventListener("click",()=>{flipped=!flipped;render();});
+document.addEventListener("ma-chess-skin-change",()=>render());
 render();
 </script>
 <script type="module" src="/skin-engine.js"></script>
