@@ -340,3 +340,24 @@ CREATE TABLE IF NOT EXISTS mcp_registry (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_registry_trust_updated
   ON mcp_registry(trust_status, updated_at DESC);
+
+
+-- Private catalog for reviewed MCP metadata. Trust approval never implies a live connection.
+CREATE TABLE IF NOT EXISTS mcp_registry (
+  server_name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  remotes_json TEXT NOT NULL DEFAULT '[]',
+  source_url TEXT NOT NULL,
+  manifest_hash TEXT NOT NULL,
+  trust_status TEXT NOT NULL DEFAULT 'unverified' CHECK (trust_status IN ('unverified', 'approved', 'blocked')),
+  review_reason TEXT,
+  reviewed_at TEXT,
+  discovered_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  connection_status TEXT NOT NULL DEFAULT 'not_connected' CHECK (connection_status IN ('not_connected', 'connected', 'disabled')),
+  PRIMARY KEY (server_name, version)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_registry_trust_updated
+  ON mcp_registry(trust_status, updated_at DESC);
