@@ -6,7 +6,7 @@ const agent = {
   id: "cred-1",
   agentId: "123e4567-e89b-42d3-a456-426614174000",
   role: "supervisor",
-  scopes: ["tasks:dispatch", "tasks:read"]
+  scopes: ["tasks:dispatch", "tasks:read", "memory:read"]
 };
 const makeRequest = (message, options = {}) => new Request("https://ma.example/api/mcp", {
   method: options.method || "POST",
@@ -46,10 +46,27 @@ test("MCP tools/list exposes only the fixed MA Core task allowlist", async () =>
   const response = await handleMcpBridge(makeRequest({ jsonrpc: "2.0", id: 2, method: "tools/list" }), {}, dependencies());
   const payload = await response.json();
   assert.deepEqual(payload.result.tools.map(tool => tool.name), [
-    "ma_team_dispatch", "ma_tasks_list", "ma_task_get", "ma_task_messages", "ma_team_intelligence"
+    "ma_team_dispatch", "ma_tasks_list", "ma_task_get", "ma_task_messages", "ma_memory_search", "ma_team_intelligence"
   ]);
 });
 
+test("MCP semantic memory search routes bounded query parameters and requires memory scope", async () => {
+  const deps = dependencies();
+  const response = await handleMcpBridge(makeRequest({
+    jsonrpc: "2.0", id: 9, method: "tools/call",
+    params: { name: "ma_memory_search", arguments: { query: "tự động làm việc", category: "delivery", limit: 5 } }
+  }), {}, deps);
+  assert.equal((await response.json()).result.isError, false);
+  assert.equal(deps.lastCall.path, "/api/memory/search?q=t%E1%BB%B1+%C4%91%E1%BB%99ng+l%C3%A0m+vi%E1%BB%87c&limit=5&category=delivery");
+  assert.equal(deps.lastCall.method, "GET");
+
+  const denied = await handleMcpBridge(makeRequest({
+    jsonrpc: "2.0", id: 10, method: "tools/call",
+    params: { name: "ma_memory_search", arguments: { query: "memory" } }
+  }), {}, dependencies({ hasScope: (identity, scope) => scope !== "memory:read" && identity.scopes.includes(scope) }));
+  assert.equal((await denied.json()).result.isError, true);
+});
+ 
 test("MCP dispatch forwards a bounded objective and stable idempotency key", async () => {
   const deps = dependencies();
   const response = await handleMcpBridge(makeRequest({

@@ -47,6 +47,21 @@ const TOOLS = Object.freeze([
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
+    name: "ma_memory_search",
+    description: "Tìm ký ức dài hạn của MA Core theo ngữ nghĩa tiếng Việt hoặc đa ngôn ngữ.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 2, maxLength: 200 },
+        category: { type: "string", maxLength: 80 },
+        limit: { type: "integer", minimum: 1, maximum: 20 }
+      },
+      required: ["query"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  },
+  {
     name: "ma_team_intelligence",
     description: "Đọc báo cáo đánh giá và kiểm chứng quá trình cộng tác của đội AI cho một công việc.",
     inputSchema: {
@@ -107,6 +122,12 @@ function validateArguments(name, args) {
       && Object.keys(args).every(key => ["objective", "title", "description"].includes(key));
   }
   if (name === "ma_tasks_list") return Object.keys(args).length === 0;
+  if (name === "ma_memory_search") {
+    return typeof args.query === "string" && args.query.trim().length >= 2 && args.query.length <= 200
+      && (args.category === undefined || (typeof args.category === "string" && args.category.length <= 80))
+      && (args.limit === undefined || (Number.isInteger(args.limit) && args.limit >= 1 && args.limit <= 20))
+      && Object.keys(args).every(key => ["query", "category", "limit"].includes(key));
+  }
   if (["ma_task_get", "ma_task_messages", "ma_team_intelligence"].includes(name)) {
     return Object.keys(args).length === 1 && typeof args.taskId === "string" && UUID.test(args.taskId);
   }
@@ -134,6 +155,10 @@ async function toolCall(name, args, requestId, identity, callApi) {
     path += "/" + args.taskId + "/messages";
   } else if (name === "ma_team_intelligence") {
     path = "/api/team/intelligence/" + args.taskId;
+  } else if (name === "ma_memory_search") {
+    const params = new URLSearchParams({ q: args.query.trim(), limit: String(args.limit ?? 10) });
+    if (args.category) params.set("category", args.category);
+    path = "/api/memory/search?" + params.toString();
   }
 
   const idempotencyKey = name === "ma_team_dispatch"
@@ -149,7 +174,7 @@ async function toolCall(name, args, requestId, identity, callApi) {
 
 /**
  * Stateless Streamable HTTP JSON-RPC endpoint. It deliberately exposes only a
- * fixed allowlist of task/team tools and requires a supervisor credential with
+ * fixed allowlist of memory and task/team tools and requires a supervisor credential with
  * both delegated task scopes. It never accepts or forwards an admin secret.
  */
 export async function handleMcpBridge(request, env, { authenticateAgent, hasScope, callApi }) {
@@ -200,7 +225,7 @@ export async function handleMcpBridge(request, env, { authenticateAgent, hasScop
         protocolVersion,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "ma-core-mcp-bridge", version: "1.0.0" },
-        instructions: "MA Core task bridge. Dispatch work to the specialist team and inspect task progress/results. Dispatch creates queued work; it does not guarantee immediate completion."
+        instructions: "MA Core bridge. Search long-term memory, dispatch work to the specialist team, and inspect task progress/results. Dispatch creates queued work; it does not guarantee immediate completion."
       }
     }, 200, protocolVersion);
   }
@@ -214,6 +239,9 @@ export async function handleMcpBridge(request, env, { authenticateAgent, hasScop
     const name = message.params?.name;
     const args = message.params?.arguments ?? {};
     try {
+      if (name === "ma_memory_search" && !hasScope(identity, "memory:read")) {
+        return response({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: JSON.stringify({ error: "MEMORY_READ_SCOPE_REQUIRED" }) }], isError: true } }, 200, protocolHeader);
+      }
       const result = await toolCall(name, args, message.id, identity, callApi);
       return response({ jsonrpc: "2.0", id: message.id, result }, 200, protocolHeader);
     } catch {
