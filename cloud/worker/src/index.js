@@ -14,6 +14,7 @@ import { buildTeamDispatch, verifyTeamDispatch, shouldContinueDebate } from "./t
 import { assessTeamNeed } from "./team-router.js";
 import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
 import { evaluateTeamIntelligence } from "./team-intelligence.js";
+import { handleMcpBridge } from "./mcp-bridge.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
 import { insertTaskOnce, readIdempotencyKey } from "./idempotency.js";
@@ -332,6 +333,20 @@ async function handleApi(request, env) {
   if (desktopBridgeResponse) return desktopBridgeResponse;
   const url = new URL(request.url);
   const path = url.pathname;
+  if (path === "/api/mcp") {
+    return handleMcpBridge(request, env, {
+      authenticateAgent,
+      hasScope,
+      callApi: (targetPath, method, body, idempotencyKey) => {
+        const headers = new Headers({ authorization: request.headers.get("authorization") || "" });
+        if (body !== undefined) headers.set("content-type", "application/json");
+        if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey);
+        return handleApi(new Request(new URL(targetPath, request.url), {
+          method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+        }), env);
+      }
+    });
+  }
   if (path.startsWith("/api/chat-room/")) return handleChatRoom(request, env, authorized(request, env));
   if (path === "/api/health" && request.method === "GET") {
     return json({ ok: true, service: "ma-cloud-workspace", timestamp: now() });
