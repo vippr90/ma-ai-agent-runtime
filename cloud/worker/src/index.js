@@ -1,3 +1,4 @@
+export { MAMcpRuntime } from "./mcp-runtime.js";
 import { AIProviderClient } from "../../../src/provider-client.js";
 import { MultiIntelligenceNetwork } from "../../../src/multi-intelligence.js";
 import { validateTaskConfig, validateTaskPlan } from "../../../src/task-orchestrator.js";
@@ -355,7 +356,7 @@ async function handleApi(request, env) {
   if (path.startsWith("/api/chat-room/")) return handleChatRoom(request, env, authorized(request, env));
   if (path === "/api/mcp/runtime/oauth/callback") {
     const runtimeId = env.MA_MCP_RUNTIME.idFromName("global");
-    return env.MCP_RUNTIME.fetch(request);
+    return env.MA_MCP_RUNTIME.get(runtimeId).fetch(request);
   }
 
   if (path === "/api/health" && request.method === "GET") {
