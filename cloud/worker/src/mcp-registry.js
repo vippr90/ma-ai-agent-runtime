@@ -67,6 +67,71 @@ async function fetchOfficialServer(serverName, fetchImpl) {
   };
 }
 
+async function callRuntime(env, path, payload) {
+  if (!env?.MA_MCP_RUNTIME?.idFromName || !env?.MA_MCP_RUNTIME?.get) return { ok: false, error: "MCP_RUNTIME_UNAVAILABLE" };
+  try {
+    const id = env.MA_MCP_RUNTIME.idFromName("global");
+    const stub = env.MA_MCP_RUNTIME.get(id);
+    const response = await stub.fetch(new Request("https://ma-mcp-runtime.internal" + path, {
+      method: payload ? "POST" : "GET",
+      headers: payload ? { "content-type": "application/json" } : {},
+      ...(payload ? { body: JSON.stringify(payload) } : {})
+    }));
+    let data;
+    try { data = await response.json(); } catch { return { ok: false, error: "MCP_RUNTIME_INVALID_RESPONSE" }; }
+    return { ok: response.ok, status: response.status, data };
+  } catch {
+    return { ok: false, error: "MCP_RUNTIME_UNAVAILABLE" };
+  }
+}
+
+async function saveConnectionState(env, serverName, version, runtimeId, state, error = null) {
+  const timestamp = new Date().toISOString();
+  const connectedAt = state === "ready" ? timestamp : null;
+  await env.DB.prepare(
+    "INSERT INTO mcp_registry_connections (server_name, version, runtime_id, connection_state, last_error, connected_at, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(server_name, version) DO UPDATE SET " +
+    "runtime_id = excluded.runtime_id, connection_state = excluded.connection_state, last_error = excluded.last_error, " +
+    "connected_at = CASE WHEN excluded.connection_state = 'ready' THEN excluded.connected_at ELSE mcp_registry_connections.connected_at END, " +
+    "updated_at = excluded.updated_at"
+  ).bind(serverName, version, runtimeId, state, error, connectedAt, timestamp).run();
+}
+
+async function storeDiscoveredTools(env, serverName, version, tools) {
+  const timestamp = new Date().toISOString();
+  const safeTools = Array.isArray(tools) ? tools.slice(0, 100) : [];
+  for (const tool of safeTools) {
+    if (!tool || typeof tool.name !== "string" || !tool.name || tool.name.length > 128) continue;
+    const schema = tool.inputSchema && typeof tool.inputSchema === "object" && !Array.isArray(tool.inputSchema)
+      ? tool.inputSchema : { type: "object", properties: {} };
+    const annotations = tool.annotations && typeof tool.annotations === "object" ? tool.annotations : {};
+    const schemaJson = JSON.stringify(schema);
+    const annotationsJson = JSON.stringify(annotations);
+    if (schemaJson.length > 16384) continue;
+    const toolHash = await sha256(JSON.stringify({ name: tool.name, description: tool.description || "", schema, annotations }));
+    await env.DB.prepare(
+      "INSERT INTO mcp_registry_tools (server_name, version, tool_name, title, description, input_schema_json, annotations_json, tool_hash, approval_status, last_discovered_at, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT(server_name, version, tool_name) DO UPDATE SET " +
+      "title = excluded.title, description = excluded.description, input_schema_json = excluded.input_schema_json, " +
+      "annotations_json = excluded.annotations_json, " +
+      "approval_status = CASE WHEN mcp_registry_tools.tool_hash <> excluded.tool_hash THEN 'pending' ELSE mcp_registry_tools.approval_status END, " +
+      "tool_hash = excluded.tool_hash, last_discovered_at = excluded.last_discovered_at, updated_at = excluded.updated_at"
+    ).bind(serverName, version, tool.name, String(tool.title || "").slice(0, 120), String(tool.description || "").slice(0, 1000), schemaJson, annotationsJson, toolHash, timestamp, timestamp).run();
+  }
+  const names = safeTools.filter(tool => tool && typeof tool.name === "string" && tool.name.length <= 128).map(tool => tool.name);
+  if (!names.length) {
+    await env.DB.prepare("DELETE FROM mcp_registry_tools WHERE server_name = ? AND version = ?").bind(serverName, version).run();
+  } else {
+    const placeholders = names.map(() => "?").join(",");
+    await env.DB.prepare("DELETE FROM mcp_registry_tools WHERE server_name = ? AND version = ? AND tool_name NOT IN (" + placeholders + ")")
+      .bind(serverName, version, ...names).run();
+  }
+}
+
+async function decodeSegment(value) {
+  try { return decodeURIComponent(value); } catch { return null; }
+}
+
 async function audit(env, eventType, detail) {
   try {
     await env.DB.prepare("INSERT INTO events (id, event_type, detail, created_at) VALUES (?, ?, ?, ?)")
@@ -113,6 +178,8 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
     });
     const manifestHash = await sha256(metadata);
     const timestamp = new Date().toISOString();
+    const previous = await env.DB.prepare("SELECT manifest_hash, connection_status FROM mcp_registry WHERE server_name = ? AND version = ?").bind(server.name, server.version).first();
+    const metadataChanged = Boolean(previous && previous.manifest_hash !== manifestHash);
     try {
       await env.DB.prepare(
         "INSERT INTO mcp_registry (server_name, version, title, description, remotes_json, source_url, manifest_hash, trust_status, discovered_at, updated_at, connection_status) " +
@@ -123,18 +190,108 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
         "trust_status = CASE WHEN mcp_registry.manifest_hash <> excluded.manifest_hash THEN 'unverified' ELSE mcp_registry.trust_status END, " +
         "review_reason = CASE WHEN mcp_registry.manifest_hash <> excluded.manifest_hash THEN NULL ELSE mcp_registry.review_reason END, " +
         "reviewed_at = CASE WHEN mcp_registry.manifest_hash <> excluded.manifest_hash THEN NULL ELSE mcp_registry.reviewed_at END, " +
+        "connection_status = CASE WHEN mcp_registry.manifest_hash <> excluded.manifest_hash THEN 'disabled' ELSE mcp_registry.connection_status END, " +
         "manifest_hash = excluded.manifest_hash, updated_at = excluded.updated_at"
       ).bind(server.name, server.version, server.title, server.description, JSON.stringify(server.remotes), server.sourceUrl, manifestHash, timestamp, timestamp).run();
     } catch {
       return json({ error: "MCP_REGISTRY_WRITE_FAILED" }, 503);
     }
     const saved = await env.DB.prepare("SELECT trust_status FROM mcp_registry WHERE server_name = ? AND version = ?").bind(server.name, server.version).first();
+    if (metadataChanged) {
+      const runtimeId = "mcp_" + (await sha256(server.name + "@" + server.version)).slice(0, 32);
+      if (previous.connection_status === "connected") await callRuntime(env, "/disconnect", { id: runtimeId });
+      await env.DB.prepare("UPDATE mcp_registry_tools SET approval_status = 'pending', updated_at = ? WHERE server_name = ? AND version = ?").bind(timestamp, server.name, server.version).run();
+      await saveConnectionState(env, server.name, server.version, runtimeId, "metadata_changed");
+    }
     await audit(env, "mcp.registry.imported", server.name + "@" + server.version);
     return json({
       serverName: server.name, version: server.version, trustStatus: saved?.trust_status || "unverified",
-      connectionStatus: "not_connected", manifestHash,
+      connectionStatus: metadataChanged ? "disabled" : (previous?.connection_status || "not_connected"), manifestHash,
       note: "Imported official registry metadata only. No third-party MCP endpoint was contacted."
     }, 201);
+  }
+
+  const connect = path.match(/^\/api\/mcp\/registry\/([^/]+)\/([^/]+)\/connect$/);
+  if (connect && request.method === "POST") {
+    const serverName = await decodeSegment(connect[1]);
+    const version = await decodeSegment(connect[2]);
+    if (!serverName || !version) return json({ error: "INVALID_SERVER_ID" }, 400);
+    const server = await env.DB.prepare("SELECT title, remotes_json, trust_status FROM mcp_registry WHERE server_name = ? AND version = ?").bind(serverName, version).first();
+    if (!server) return json({ error: "MCP_SERVER_NOT_FOUND" }, 404);
+    if (server.trust_status !== "approved") return json({ error: "MCP_SERVER_NOT_APPROVED" }, 409);
+    const remote = safeParseRemotes(server.remotes_json).find(item => item.type === "streamable-http" && typeof item.endpoint === "string");
+    if (!remote) return json({ error: "NO_SUPPORTED_STREAMABLE_HTTP_REMOTE" }, 422);
+    const runtimeId = "mcp_" + (await sha256(serverName + "@" + version)).slice(0, 32);
+    await saveConnectionState(env, serverName, version, runtimeId, "connecting");
+    const runtime = await callRuntime(env, "/connect", {
+      id: runtimeId, name: server.title || serverName, url: remote.endpoint,
+      callbackUrl: new URL("/api/mcp/runtime/oauth/callback", url.origin).toString()
+    });
+    if (!runtime.ok) {
+      await saveConnectionState(env, serverName, version, runtimeId, "failed", runtime.error || runtime.data?.error || "MCP_RUNTIME_ERROR");
+      return json({ error: runtime.error || runtime.data?.error || "MCP_RUNTIME_ERROR" }, 502);
+    }
+    const state = runtime.data?.state;
+    if (state === "ready") {
+      await storeDiscoveredTools(env, serverName, version, runtime.data.tools || []);
+      await env.DB.prepare("UPDATE mcp_registry SET connection_status = 'connected', updated_at = ? WHERE server_name = ? AND version = ?").bind(new Date().toISOString(), serverName, version).run();
+      await saveConnectionState(env, serverName, version, runtimeId, "ready");
+      await audit(env, "mcp.registry.connected", serverName + "@" + version);
+      const tools = await env.DB.prepare("SELECT tool_name, title, description, input_schema_json, annotations_json, approval_status, tool_hash FROM mcp_registry_tools WHERE server_name = ? AND version = ? ORDER BY tool_name").bind(serverName, version).all();
+      return json({ state: "ready", serverName, version, tools: tools.results || [], executionEnabled: false });
+    }
+    if (state === "authenticating") {
+      const authUrl = typeof runtime.data.authUrl === "string" && validOAuthUrl(runtime.data.authUrl) ? runtime.data.authUrl : null;
+      await saveConnectionState(env, serverName, version, runtimeId, "authenticating");
+      return json({ state, serverName, version, authUrl, executionEnabled: false });
+    }
+    await saveConnectionState(env, serverName, version, runtimeId, "failed", runtime.data?.error || state || "MCP_CONNECTION_FAILED");
+    return json({ state: state || "failed", error: runtime.data?.error || "MCP_CONNECTION_FAILED", executionEnabled: false }, 502);
+  }
+
+  const disconnect = path.match(/^\/api\/mcp\/registry\/([^/]+)\/([^/]+)\/disconnect$/);
+  if (disconnect && request.method === "POST") {
+    const serverName = await decodeSegment(disconnect[1]);
+    const version = await decodeSegment(disconnect[2]);
+    if (!serverName || !version) return json({ error: "INVALID_SERVER_ID" }, 400);
+    const server = await env.DB.prepare("SELECT trust_status FROM mcp_registry WHERE server_name = ? AND version = ?").bind(serverName, version).first();
+    if (!server) return json({ error: "MCP_SERVER_NOT_FOUND" }, 404);
+    const runtimeId = "mcp_" + (await sha256(serverName + "@" + version)).slice(0, 32);
+    const runtime = await callRuntime(env, "/disconnect", { id: runtimeId });
+    if (!runtime.ok && runtime.status !== 404) return json({ error: runtime.error || runtime.data?.error || "MCP_DISCONNECT_FAILED" }, 502);
+    const timestamp = new Date().toISOString();
+    await env.DB.prepare("UPDATE mcp_registry SET connection_status = 'disabled', updated_at = ? WHERE server_name = ? AND version = ?").bind(timestamp, serverName, version).run();
+    await saveConnectionState(env, serverName, version, runtimeId, "disconnected");
+    await audit(env, "mcp.registry.disconnected", serverName + "@" + version);
+    return json({ serverName, version, connectionStatus: "disabled", executionEnabled: false });
+  }
+
+  const toolsPath = path.match(/^\/api\/mcp\/registry\/([^/]+)\/([^/]+)\/tools$/);
+  if (toolsPath && request.method === "GET") {
+    const serverName = await decodeSegment(toolsPath[1]);
+    const version = await decodeSegment(toolsPath[2]);
+    if (!serverName || !version) return json({ error: "INVALID_SERVER_ID" }, 400);
+    const tools = await env.DB.prepare("SELECT tool_name, title, description, input_schema_json, annotations_json, approval_status, tool_hash, last_discovered_at FROM mcp_registry_tools WHERE server_name = ? AND version = ? ORDER BY tool_name").bind(serverName, version).all();
+    return json({ tools: tools.results || [], executionEnabled: false });
+  }
+
+  const toolReview = path.match(/^\/api\/mcp\/registry\/([^/]+)\/([^/]+)\/tools\/([^/]+)\/review$/);
+  if (toolReview && request.method === "POST") {
+    const serverName = await decodeSegment(toolReview[1]);
+    const version = await decodeSegment(toolReview[2]);
+    const toolName = await decodeSegment(toolReview[3]);
+    if (!serverName || !version || !toolName) return json({ error: "INVALID_TOOL_ID" }, 400);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+    if (!body || !["approved", "blocked"].includes(body.approvalStatus)) return json({ error: "INVALID_TOOL_REVIEW" }, 400);
+    const server = await env.DB.prepare("SELECT trust_status, connection_status FROM mcp_registry WHERE server_name = ? AND version = ?").bind(serverName, version).first();
+    if (!server) return json({ error: "MCP_SERVER_NOT_FOUND" }, 404);
+    if (server.trust_status !== "approved" || server.connection_status !== "connected") return json({ error: "MCP_SERVER_NOT_READY" }, 409);
+    const result = await env.DB.prepare("UPDATE mcp_registry_tools SET approval_status = ?, updated_at = ? WHERE server_name = ? AND version = ? AND tool_name = ?")
+      .bind(body.approvalStatus, new Date().toISOString(), serverName, version, toolName).run();
+    if (!result.meta?.changes) return json({ error: "MCP_TOOL_NOT_FOUND" }, 404);
+    await audit(env, "mcp.registry.tool_reviewed", serverName + "@" + version + ":" + toolName + ":" + body.approvalStatus);
+    return json({ serverName, version, toolName, approvalStatus: body.approvalStatus, executionEnabled: false });
   }
 
   const review = path.match(/^\/api\/mcp\/registry\/([^/]+)\/([^/]+)\/review$/);
@@ -153,15 +310,27 @@ export async function handleMcpRegistryApi(request, env, isAdmin, fetchImpl = fe
     const timestamp = new Date().toISOString();
     await env.DB.prepare("UPDATE mcp_registry SET trust_status = ?, review_reason = ?, reviewed_at = ?, updated_at = ? WHERE server_name = ? AND version = ?")
       .bind(body.trustStatus, reason, timestamp, timestamp, serverName, version).run();
+    if (body.trustStatus === "blocked") {
+      const runtimeId = "mcp_" + (await sha256(serverName + "@" + version)).slice(0, 32);
+      await callRuntime(env, "/disconnect", { id: runtimeId });
+      await env.DB.prepare("UPDATE mcp_registry SET connection_status = 'disabled', updated_at = ? WHERE server_name = ? AND version = ?").bind(timestamp, serverName, version).run();
+      await env.DB.prepare("UPDATE mcp_registry_tools SET approval_status = 'blocked', updated_at = ? WHERE server_name = ? AND version = ?").bind(timestamp, serverName, version).run();
+      await saveConnectionState(env, serverName, version, runtimeId, "disconnected");
+    }
     await audit(env, "mcp.registry.reviewed", serverName + "@" + version + ":" + body.trustStatus);
     return json({
       serverName, version, trustStatus: body.trustStatus,
-      connectionStatus: "not_connected", reviewedAt: timestamp,
+      connectionStatus: body.trustStatus === "blocked" ? "disabled" : "not_connected", reviewedAt: timestamp,
       note: "Review changes metadata trust only. It does not connect to or execute this MCP server."
     });
   }
 
   return json({ error: "Not found" }, 404);
+}
+
+function validOAuthUrl(value) {
+  try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password; }
+  catch { return false; }
 }
 
 function safeParseRemotes(value) {
