@@ -26,6 +26,7 @@ import { insertTaskWithStepsOnce, readIdempotencyKey } from "./idempotency.js";
 import { AGENT_ROLE_SCOPES, CREDENTIAL_SCOPES, resolveAgentScopes } from "../../../src/agent-security.js";
 import { createMemoryEmbedding, searchMemoryRows } from "./memory-semantic.js";
 export { MAChatRoom } from "./chat-room.js";
+export { MAMcpRuntime } from "./mcp-runtime.js";
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -352,6 +353,11 @@ async function handleApi(request, env) {
     });
   }
   if (path.startsWith("/api/chat-room/")) return handleChatRoom(request, env, authorized(request, env));
+  if (path === "/api/mcp/runtime/oauth/callback") {
+    const runtimeId = env.MA_MCP_RUNTIME.idFromName("global");
+    return env.MA_MCP_RUNTIME.get(runtimeId).fetch(request);
+  }
+
   if (path === "/api/health" && request.method === "GET") {
     return json({ ok: true, service: "ma-cloud-workspace", timestamp: now() });
   }
