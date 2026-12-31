@@ -121,9 +121,12 @@ export class ToolRegistry {
     if (!name || typeof name !== "string") throw new MAError("Tool name is required", "INVALID_TOOL");
     if (this.#tools.has(name)) throw new MAError(`Tool already registered: ${name}`, "DUPLICATE_TOOL");
     if (typeof execute !== "function") throw new MAError("Tool execute must be a function", "INVALID_TOOL");
-    assertSupportedSchema(inputSchema);
+    let schema;
+    try { schema = JSON.parse(JSON.stringify(inputSchema)); }
+    catch { throw new MAError("Tool input schema must be JSON-serializable", "INVALID_TOOL_SCHEMA"); }
+    assertSupportedSchema(schema);
     if (!Array.isArray(tags) || tags.some(tag => typeof tag !== "string")) throw new MAError("Tool tags must be strings", "INVALID_TOOL");
-    const schema = deepFreeze(JSON.parse(JSON.stringify(inputSchema)));
+    deepFreeze(schema);
     this.#tools.set(name, Object.freeze({ name, description, inputSchema: schema, execute, tags: [...tags] }));
     return this;
   }
