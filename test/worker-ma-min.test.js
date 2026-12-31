@@ -483,7 +483,7 @@ test("supervisor bridge credentials can dispatch and read tasks without admin ac
   const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
   const supervisor = await registerAgent(env, "ma-chatgpt-bridge", "supervisor");
   const issued = await worker.fetch(request("/api/credentials", "POST", {
-    agentId: supervisor.id, scopes: ["tasks:dispatch", "tasks:read"]
+    agentId: supervisor.id, scopes: ["tasks:dispatch", "tasks:read", "memory:read"]
   }), env);
   assert.equal(issued.status, 201);
   const token = (await issued.json()).token;
@@ -509,7 +509,7 @@ test("supervisor bridge credentials can dispatch and read tasks without admin ac
   }), env);
   assert.equal(mcpTools.status, 200);
   assert.deepEqual((await mcpTools.json()).result.tools.map(tool => tool.name), [
-    "ma_team_dispatch", "ma_tasks_list", "ma_task_get", "ma_task_messages", "ma_team_intelligence"
+    "ma_team_dispatch", "ma_tasks_list", "ma_memory_search", "ma_task_get", "ma_task_messages", "ma_team_intelligence"
   ]);
 
   const mcpDispatch = await worker.fetch(bridgeRequest("/api/mcp", "POST", {
