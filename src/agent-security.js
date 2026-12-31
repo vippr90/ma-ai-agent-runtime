@@ -4,11 +4,13 @@ export const CREDENTIAL_SCOPES = Object.freeze([
   "tools:invoke",
   "skills:run",
   "memory:read",
-  "memory:write"
+  "memory:write",
+  "tasks:dispatch",
+  "tasks:read"
 ]);
 
 export const AGENT_ROLE_SCOPES = Object.freeze({
-  supervisor: Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"]),
+  supervisor: Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write", "tasks:dispatch", "tasks:read"]),
   researcher: Object.freeze(["ai:consult", "ai:providers:read", "tools:invoke", "skills:run", "memory:read", "memory:write"]),
   analyst: Object.freeze(["ai:consult", "tools:invoke", "skills:run", "memory:read"]),
   worker: Object.freeze(["ai:consult", "tools:invoke", "skills:run"])

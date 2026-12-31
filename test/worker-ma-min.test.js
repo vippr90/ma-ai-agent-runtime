@@ -478,3 +478,48 @@ test("MA Core agent credentials cannot proxy phone control commands", async () =
   }), env);
   assert.equal(response.status, 403);
 });
+
+test("supervisor bridge credentials can dispatch and read tasks without admin access", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  const supervisor = await registerAgent(env, "ma-chatgpt-bridge", "supervisor");
+  const issued = await worker.fetch(request("/api/credentials", "POST", {
+    agentId: supervisor.id, scopes: ["tasks:dispatch", "tasks:read"]
+  }), env);
+  assert.equal(issued.status, 201);
+  const token = (await issued.json()).token;
+  const bridgeRequest = (path, method = "GET", body) => new Request("https://ma.example" + path, {
+    method,
+    headers: { authorization: "Bearer " + token, ...(body ? { "content-type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
+
+  const tasks = await worker.fetch(bridgeRequest("/api/tasks"), env);
+  assert.equal(tasks.status, 200);
+  assert.deepEqual((await tasks.json()).tasks, []);
+
+  const dispatch = await worker.fetch(bridgeRequest("/api/team/dispatch", "POST", {
+    objective: "Delegate a bounded MA Core integration task"
+  }), env);
+  assert.equal(dispatch.status, 409);
+  assert.equal((await dispatch.json()).error, "TEAM_ROLE_UNAVAILABLE");
+
+  assert.equal((await worker.fetch(bridgeRequest("/api/tasks", "POST", {
+    title: "Must remain admin-only", steps: []
+  }), env)).status, 403);
+  assert.equal((await worker.fetch(bridgeRequest("/api/team/performance"), env)).status, 403);
+});
+
+test("non-supervisor agents cannot use delegated task bridge routes", async () => {
+  const db = fakeDb(), env = { MA_ADMIN_TOKEN: "admin-token", DB: db };
+  const workerAgent = await registerAgent(env, "unprivileged-bridge-worker", "worker");
+  const issued = await worker.fetch(request("/api/credentials", "POST", { agentId: workerAgent.id }), env);
+  const token = (await issued.json()).token;
+  const read = new Request("https://ma.example/api/tasks", { headers: { authorization: "Bearer " + token } });
+  const dispatch = new Request("https://ma.example/api/team/auto-dispatch", {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ objective: "Try to dispatch without permission" })
+  });
+  assert.equal((await worker.fetch(read, env)).status, 403);
+  assert.equal((await worker.fetch(dispatch, env)).status, 403);
+});

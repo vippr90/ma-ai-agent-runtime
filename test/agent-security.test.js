@@ -24,3 +24,10 @@ test("malformed persisted grants and unknown roles fail closed", () => {
 test("duplicate and unknown grants never expand permissions", () => {
   assert.deepEqual(resolveAgentScopes("worker", ["ai:consult", "ai:consult", "admin:*"]), ["ai:consult"]);
 });
+
+test("only supervisor role can receive delegated task bridge scopes", () => {
+  assert.deepEqual(resolveAgentScopes("supervisor", ["tasks:dispatch", "tasks:read"]), ["tasks:dispatch", "tasks:read"]);
+  assert.deepEqual(resolveAgentScopes("researcher", ["tasks:dispatch", "tasks:read"]), []);
+  assert.deepEqual(resolveAgentScopes("analyst", ["tasks:dispatch", "tasks:read"]), []);
+  assert.deepEqual(resolveAgentScopes("worker", ["tasks:dispatch", "tasks:read"]), []);
+});
