@@ -21,10 +21,8 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
       - name: Install Cloudflare MCP client dependencies
-        run: npm install --prefix cloud/worker/mcp-runtime --no-package-lock --no-audit --no-fund
+        run: npm install --prefix cloud/worker --no-package-lock --no-audit --no-fund agents@0.37.1 @modelcontextprotocol/client@2.4.0
       - run: node --test
-      - name: Validate MCP runtime Worker build
-        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/ma-mcp-runtime-dry-run --config cloud/worker/mcp-runtime/wrangler.toml
       - name: Validate Cloudflare Worker build
         run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/ma-chat-dry-run --config cloud/worker/wrangler.toml
       - name: Check desktop bridge JavaScript syntax
@@ -32,7 +30,7 @@ jobs:
           node --check cloud/worker/src/desktop-bridge.js
           node --check cloud/worker/src/chat-room.js
           node --check cloud/worker/src/index.js
-          node --check cloud/worker/mcp-runtime/src/index.js
+          node --check cloud/worker/src/mcp-runtime.js
           node --check tools/deskdive/ma-desktop-bridge.mjs
 
   powershell-syntax:
