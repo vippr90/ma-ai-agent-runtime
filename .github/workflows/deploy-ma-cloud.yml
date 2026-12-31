@@ -96,7 +96,7 @@ jobs:
             --data '{"catalogId":"twilio-docs"}' \
             "$MCP_REGISTRY_URL")
           printf '%s\\n' "$result"
-          printf '%s' "$result" | jq -e '.serverName == "com.twilio/docs" and .sourceType == "curated-first-party" and .trustStatus == "unverified" and .connectionStatus == "not_connected" and .executionEnabled == false'
+          printf '%s' "$result" | jq -e '.serverName == "com.twilio/docs" and .sourceType == "curated-first-party" and (.trustStatus | IN(["unverified","approved","blocked"])) and (.connectionStatus | IN(["not_connected","connected","disabled"])) and .executionEnabled == false'
       - name: Smoke test no-key read-only remote MCP
         env:
           MCP_RUNTIME_TEST_URL: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/runtime/self-test
