@@ -15,6 +15,7 @@ import { assessTeamNeed } from "./team-router.js";
 import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
 import { evaluateTeamIntelligence } from "./team-intelligence.js";
 import { handleMcpBridge } from "./mcp-bridge.js";
+import { handlePublicMcp } from "./mcp-public.js";
 import { mcpSetupPage } from "./mcp-setup.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
@@ -333,6 +334,7 @@ async function handleApi(request, env) {
   if (desktopBridgeResponse) return desktopBridgeResponse;
   const url = new URL(request.url);
   const path = url.pathname;
+  if (path === "/api/mcp/public") return handlePublicMcp(request);
   if (path === "/api/mcp") {
     return handleMcpBridge(request, env, {
       authenticateAgent,
