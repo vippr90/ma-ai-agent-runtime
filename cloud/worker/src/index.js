@@ -18,7 +18,7 @@ import { handleMcpBridge } from "./mcp-bridge.js";
 import { mcpSetupPage } from "./mcp-setup.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
-import { claimTaskStep, reserveAgentQuota } from "./task-lease.js";
+import { claimTaskStep, reserveAgentQuota, completeTaskStep } from "./task-lease.js";
 import { insertTaskWithStepsOnce, readIdempotencyKey } from "./idempotency.js";
 import { AGENT_ROLE_SCOPES, CREDENTIAL_SCOPES, resolveAgentScopes } from "../../../src/agent-security.js";
 export { MAChatRoom } from "./chat-room.js";
@@ -305,7 +305,10 @@ async function executeTask(env, taskId) {
         maxTokens: 1024
       });
       const output = JSON.stringify(result).slice(0, 12000);
-      await env.DB.prepare("UPDATE task_steps SET status = 'completed', output_json = ?, error_code = NULL, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(output, now(), step.id, leaseToken).run();
+      const stepCompleted = await completeTaskStep(env, {
+        taskId, stepId: step.id, leaseToken, outputJson: output, timestamp: now()
+      });
+      if (!stepCompleted) return { claimed: true, taskId, status: "lease_lost", steps: outputs };
       outputs.push({ sequence_no: step.sequence_no, status: "completed", output: output.slice(0, 4000) });
       if (step.sequence_no === 2 && agent.role === "analyst" && !shouldContinueDebate(output)) {
         const skippedAt = now();
@@ -332,8 +335,9 @@ async function executeTask(env, taskId) {
   }
   const finalStatus = failed ? "failed" : "completed";
   const summary = outputs.map(item => ({ sequence: item.sequence_no, status: item.status, output: item.output || null }));
-  const finalized = await env.DB.prepare("UPDATE tasks SET status = ?, result_summary = ?, lease_until = NULL, lease_token = NULL, updated_at = ? WHERE id = ? AND lease_token = ?")
-    .bind(finalStatus, JSON.stringify(summary).slice(0, 20_000), now(), taskId, leaseToken).run();
+  const finalizedAt = now();
+  const finalized = await env.DB.prepare("UPDATE tasks SET status = ?, result_summary = ?, lease_until = NULL, lease_token = NULL, updated_at = ? WHERE id = ? AND lease_token = ? AND status = 'running' AND lease_until > ?")
+    .bind(finalStatus, JSON.stringify(summary).slice(0, 20_000), finalizedAt, taskId, leaseToken, finalizedAt).run();
   if (!finalized?.meta?.changes) return { claimed: true, taskId, status: "lease_lost", steps: summary };
   await recordEvent(env, "task.orchestration." + finalStatus, taskId);
   return { claimed: true, taskId, status: finalStatus, steps: summary };
