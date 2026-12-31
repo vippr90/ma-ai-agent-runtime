@@ -162,7 +162,9 @@ test("curated import accepts only a fixed first-party server and leaves it unver
   assert.equal(fetched, false);
   const insert = DB.calls.find(call => call.sql.includes("INSERT INTO mcp_registry"));
   assert.ok(insert);
-  assert.ok(insert.args.includes("https://mcp.twilio.com/docs"));
+  const remotesArg = insert.args.find(value => typeof value === "string" && value.includes("mcp.twilio.com"));
+  assert.ok(remotesArg);
+  assert.deepEqual(JSON.parse(remotesArg), [{ type: "streamable-http", endpoint: "https://mcp.twilio.com/docs" }]);
   assert.ok(insert.args.includes("https://www.twilio.com/docs/ai/mcp"));
 });
 
