@@ -28,3 +28,10 @@ test("tool input rejects extra fields, wrong types and oversized queries", () =>
 test("catalog exposes only tools allowed to the role", () => {
   assert.deepEqual(listToolsForRole("worker").map(item => item.name), ["system.time"]);
 });
+
+
+test("Worker gateway uses the shared schema validator and rejects nested unexpected payloads", () => {
+  assert.equal(validateToolCall("researcher", "memory.search", { query: "agent", options: { includeSecrets: true } }).error, "TOOL_INPUT_INVALID");
+  assert.equal(validateToolCall("researcher", "memory.search", { query: " " }).error, "TOOL_INPUT_INVALID");
+  assert.equal(validateToolCall("worker", "system.time", { query: "agent" }).error, "TOOL_INPUT_INVALID");
+});
