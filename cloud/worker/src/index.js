@@ -366,6 +366,13 @@ async function handleApi(request, env) {
   const identity = isAdmin ? null : await authenticateAgent(request, env);
   if (!isAdmin && !identity) return json({ error: "Unauthorized" }, 401);
 
+  if (path === "/api/mcp/runtime/self-test") {
+    if (!isAdmin) return json({ error: "Administrator authorization required" }, 403);
+    if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+    const runtimeId = env.MA_MCP_RUNTIME.idFromName("global");
+    return env.MA_MCP_RUNTIME.get(runtimeId).fetch(new Request("https://mcp-runtime.internal/self-test", { method: "POST" }));
+  }
+
   if (path === "/api/mcp/registry" || path.startsWith("/api/mcp/registry/")) return handleMcpRegistryApi(request, env, isAdmin);
 
 
