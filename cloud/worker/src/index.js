@@ -15,6 +15,7 @@ import { assessTeamNeed } from "./team-router.js";
 import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
 import { evaluateTeamIntelligence } from "./team-intelligence.js";
 import { handleMcpBridge } from "./mcp-bridge.js";
+import { mcpSetupPage } from "./mcp-setup.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
 import { insertTaskOnce, readIdempotencyKey } from "./idempotency.js";
@@ -1009,6 +1010,7 @@ function phoneBridgeConsole() {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/mcp-setup" && request.method === "GET") return mcpSetupPage();
     if (url.pathname === "/phone-bridge" && request.method === "GET") return phoneBridgeConsole();
     if (url.pathname === "/multi-ai-chat" && request.method === "GET") return env.ASSETS.fetch(new URL("/ma-chat.html", request.url));
     if (url.pathname.startsWith("/api/")) {
