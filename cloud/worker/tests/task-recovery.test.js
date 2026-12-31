@@ -25,7 +25,7 @@ test("interrupted steps are failed only under the currently held task lease", as
   assert.equal(result, 2);
   assert.equal(DB.calls.length, 1);
   const { sql, values } = DB.calls[0];
-  assert.match(sql, /task_steps\.status = 'running'/);
+  assert.match(sql, /WHERE task_id = \\? AND status = 'running'/);
   assert.match(sql, /tasks\.lease_token = \?/);
   assert.match(sql, /tasks\.status = 'running'/);
   assert.deepEqual(values, ["2026-12-31T12:00:00.000Z", "task-123", "lease-current"]);
