@@ -33,7 +33,7 @@ export async function searchMemoryRows({ ai, query, rows, limit = 10 }) {
     const semanticScore = queryVector && Array.isArray(vector) ? cosineSimilarity(queryVector, vector) : 0;
     const normalizedQuery = String(query || "").toLocaleLowerCase();
     const normalizedContent = String(row.content || "").toLocaleLowerCase();
-    const terms = [...new Set(normalizedQuery.match(/[\\p{L}\\p{N}]{2,}/gu) || [])].slice(0, 12);
+    const terms = [...new Set(normalizedQuery.match(/[\p{L}\p{N}]{2,}/gu) || [])].slice(0, 12);
     const lexicalScore = terms.length ? terms.filter(term => normalizedContent.includes(term)).length / terms.length : 0;
     return { ...row, semantic_score: semanticScore, lexical_score: lexicalScore,
       relevance: queryVector && Array.isArray(vector) ? semanticScore : lexicalScore };
