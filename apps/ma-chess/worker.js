@@ -1,4 +1,4 @@
-const HTML = String.raw\`<!doctype html>
+const HTML = String.raw`<!doctype html>
 <html lang="vi">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -94,7 +94,7 @@ document.querySelector("#reset").addEventListener("click",()=>{game.reset();last
 document.querySelector("#flip").addEventListener("click",()=>{flipped=!flipped;render();});
 render();
 </script>
-</body></html>\`;
+</body></html>`;
 export default {
  async fetch(request) {
   const url=new URL(request.url);
