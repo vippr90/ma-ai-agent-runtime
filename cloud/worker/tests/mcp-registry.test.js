@@ -7,7 +7,7 @@ function mockDb({ trustStatus = "unverified", rows = [] } = {}) {
   return {
     calls,
     prepare(sql) {
-      const bound = args => {
+      const statement = args => {
         calls.push({ sql, args });
         return {
           async run() { return { success: true, meta: { changes: 1 } }; },
@@ -18,7 +18,10 @@ function mockDb({ trustStatus = "unverified", rows = [] } = {}) {
           async all() { return { results: rows }; }
         };
       };
-      return { ...bound([]), bind: (...args) => bound(args) };
+      return {
+        bind: (...args) => statement(args),
+        async all() { calls.push({ sql, args: [] }); return { results: rows }; }
+      };
     }
   };
 }
