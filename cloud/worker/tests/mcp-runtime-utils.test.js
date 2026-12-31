@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validMcpRuntimeConnectRequest, sanitizeDiscoveredMcpTools } from "../src/mcp-runtime-utils.js";
+import { validMcpRuntimeConnectRequest, sanitizeDiscoveredMcpTools } from "../mcp-runtime/src/runtime-utils.js";
 
 test("runtime accepts only bounded HTTPS endpoints without embedded credentials", () => {
   const base = { id: "mcp_weather_123", name: "Weather MCP", url: "https://weather.example/mcp", callbackUrl: "https://ma.example/api/mcp/runtime/oauth/callback" };
