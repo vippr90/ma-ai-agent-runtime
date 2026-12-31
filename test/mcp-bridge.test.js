@@ -119,4 +119,7 @@ test("MCP enforces JSON content type, body size and JSON-RPC request shape", asy
   const invalid = await handleMcpBridge(makeRequest({ method: "tools/list", id: 1 }), {}, dependencies());
   assert.equal(invalid.status, 400);
   assert.equal((await invalid.json()).error.code, -32600);
+
+  const oversized = await handleMcpBridge(makeRequest({}, { raw: "x".repeat(70 * 1024) }), {}, dependencies());
+  assert.equal(oversized.status, 413);
 });
