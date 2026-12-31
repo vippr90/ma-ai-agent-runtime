@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+      - name: Install Cloudflare MCP client dependencies
+        run: npm install --prefix cloud/worker --no-package-lock --no-audit --no-fund
       - run: node --test
       - name: Validate Cloudflare Worker build
         run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/ma-chat-dry-run --config cloud/worker/wrangler.toml
