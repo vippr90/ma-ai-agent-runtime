@@ -112,3 +112,26 @@ test("successful provider responses remain inspectable when quorum is not met", 
     }
   );
 });
+
+test("Cloudflare Workers AI adapter extracts OpenAI chat completion content", async () => {
+  const client = new AIProviderClient({
+    id: "cloudflare-ai-test", type: "cloudflare-workers-ai", model: "@cf/google/gemma-4-26b-a4b-it",
+    ai: { run: async () => ({ choices: [{ message: { role: "assistant", content: "MA Core response" }, finish_reason: "stop" }], usage: { total_tokens: 12 } }) }
+  });
+  const result = await client.complete({ prompt: "test prompt" });
+  assert.equal(result.text, "MA Core response");
+  assert.equal(result.usage.total_tokens, 12);
+});
+
+test("Cloudflare Workers AI adapter supports text blocks and legacy response shape", async () => {
+  const blocks = new AIProviderClient({
+    id: "cloudflare-blocks-test", type: "cloudflare-workers-ai", model: "@cf/test/model",
+    ai: { run: async () => ({ choices: [{ message: { content: [{ type: "text", text: "one" }, { type: "text", text: "two" }] } }] }) }
+  });
+  assert.equal((await blocks.complete({ prompt: "test" })).text, "one\ntwo");
+  const legacy = new AIProviderClient({
+    id: "cloudflare-legacy-test", type: "cloudflare-workers-ai", model: "@cf/test/model",
+    ai: { run: async () => ({ response: "legacy answer" }) }
+  });
+  assert.equal((await legacy.complete({ prompt: "test" })).text, "legacy answer");
+});
