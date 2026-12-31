@@ -17,7 +17,7 @@ import { evaluateTeamIntelligence } from "./team-intelligence.js";
 import { handleMcpBridge } from "./mcp-bridge.js";
 import { handlePublicMcp } from "./mcp-public.js";
 import { handleMcpRegistryApi } from "./mcp-registry.js";
-import { handleMcpRegistryApi } from "./mcp-registry.js";
+
 import { mcpSetupPage } from "./mcp-setup.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
