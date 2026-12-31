@@ -27,21 +27,26 @@ function runtimeEnv({ trustStatus = "approved", connectionStatus = "not_connecte
     }
   };
   const runtimeCalls = [];
-  const MCP_RUNTIME = {
-    async fetch(request) {
-      const body = request.method === "POST" ? await request.json() : null;
-      runtimeCalls.push({ path: new URL(request.url).pathname, body });
-      if (new URL(request.url).pathname.endsWith("/connect")) {
-        return Response.json({
-          state: "ready",
-          tools: [{ name: "weather_lookup", title: "Weather lookup", description: "Get weather", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } }],
-          executionEnabled: false
-        });
-      }
-      return Response.json({ removed: true });
+  const MA_MCP_RUNTIME = {
+    idFromName(name) { return "id:" + name; },
+    get(id) {
+      return {
+        async fetch(request) {
+          const body = request.method === "POST" ? await request.json() : null;
+          runtimeCalls.push({ path: new URL(request.url).pathname, body });
+          if (new URL(request.url).pathname.endsWith("/connect")) {
+            return Response.json({
+              state: "ready",
+              tools: [{ name: "weather_lookup", title: "Weather lookup", description: "Get weather", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } }],
+              executionEnabled: false
+            });
+          }
+          return Response.json({ removed: true });
+        }
+      };
     }
   };
-  return { DB: db, MCP_RUNTIME, __runtimeCalls: runtimeCalls };
+  return { DB: db, MA_MCP_RUNTIME, __runtimeCalls: runtimeCalls };
 }
 
 function request(path, method = "GET", body) {
