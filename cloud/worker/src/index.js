@@ -18,6 +18,7 @@ import { handleMcpBridge } from "./mcp-bridge.js";
 import { mcpSetupPage } from "./mcp-setup.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
 import { failInterruptedSteps } from "./task-recovery.js";
+import { claimTaskStep, reserveAgentQuota } from "./task-lease.js";
 import { insertTaskWithStepsOnce, readIdempotencyKey } from "./idempotency.js";
 import { AGENT_ROLE_SCOPES, CREDENTIAL_SCOPES, resolveAgentScopes } from "../../../src/agent-security.js";
 export { MAChatRoom } from "./chat-room.js";
@@ -219,8 +220,8 @@ async function executeTask(env, taskId) {
   let failed = false;
   for (const step of steps) {
     const heartbeatAt = now();
-    const heartbeat = await env.DB.prepare("UPDATE tasks SET lease_until = ?, updated_at = ? WHERE id = ? AND lease_token = ? AND status = 'running' RETURNING id")
-      .bind(new Date(Date.now() + 5 * 60_000).toISOString(), heartbeatAt, taskId, leaseToken).first();
+    const heartbeat = await env.DB.prepare("UPDATE tasks SET lease_until = ?, updated_at = ? WHERE id = ? AND lease_token = ? AND status = 'running' AND lease_until > ? RETURNING id")
+      .bind(new Date(Date.now() + 5 * 60_000).toISOString(), heartbeatAt, taskId, leaseToken, heartbeatAt).first();
     if (!heartbeat) return { claimed: true, taskId, status: "lease_lost", steps: outputs };
     if (step.status === "completed") {
       let savedOutput = null;
@@ -253,16 +254,28 @@ async function executeTask(env, taskId) {
       failed = true;
       continue;
     }
+    const claimAt = now();
+    const stepClaimed = await claimTaskStep(env, {
+      taskId, stepId: step.id, leaseToken, timestamp: claimAt
+    });
+    if (!stepClaimed) return { claimed: true, taskId, status: "lease_lost", steps: outputs };
+
     const usageDate = new Date().toISOString().slice(0, 10);
-    const quota = await env.DB.prepare("INSERT INTO agent_usage (agent_id, usage_date, request_count) VALUES (?, ?, 1) ON CONFLICT(agent_id, usage_date) DO UPDATE SET request_count = request_count + 1 WHERE request_count < ? RETURNING request_count")
-      .bind(agent.id, usageDate, agent.daily_limit).first();
+    const quotaAt = now();
+    const quota = await reserveAgentQuota(env, {
+      taskId, stepId: step.id, leaseToken, agentId: agent.id,
+      usageDate, dailyLimit: agent.daily_limit, timestamp: quotaAt
+    });
     if (!quota) {
-      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = 'AGENT_DAILY_QUOTA', updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(now(), step.id, leaseToken).run();
+      const currentLease = await env.DB.prepare(
+        "SELECT id FROM tasks WHERE id = ? AND lease_token = ? AND status = 'running' AND lease_until > ?"
+      ).bind(taskId, leaseToken, now()).first();
+      if (!currentLease) return { claimed: true, taskId, status: "lease_lost", steps: outputs };
+      await env.DB.prepare("UPDATE task_steps SET status = 'failed', error_code = 'AGENT_DAILY_QUOTA', updated_at = ? WHERE id = ? AND status = 'running' AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ? AND tasks.lease_until > ?)").bind(now(), step.id, leaseToken, now()).run();
       outputs.push({ sequence_no: step.sequence_no, status: "failed" });
       failed = true;
       continue;
     }
-    await env.DB.prepare("UPDATE task_steps SET status = 'running', attempts = attempts + 1, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = task_steps.task_id AND tasks.lease_token = ?)").bind(now(), step.id, leaseToken).run();
     const config = providerConfig(env);
     const network = buildNetwork(config);
     const taskContext = [
