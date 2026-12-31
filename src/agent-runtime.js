@@ -1,4 +1,4 @@
-import { PolicyDeniedError, StepLimitError, ToolInputValidationError } from "./errors.js";
+import { PolicyDeniedError, StepLimitError } from "./errors.js";
 import { validateToolInput } from "./tool-registry.js";
 
 const now = () => new Date().toISOString();
@@ -18,6 +18,9 @@ export class AgentRuntime {
   async run({ taskId, steps } = {}) {
     if (!taskId || typeof taskId !== "string") throw new TypeError("taskId is required");
     if (!Array.isArray(steps)) throw new TypeError("steps must be an array");
+    if (steps.some(step => !step || typeof step !== "object" || Array.isArray(step) || typeof step.tool !== "string" || !step.tool.trim())) {
+      throw new TypeError("each step must identify a registered tool");
+    }
     if (steps.length > this.maxSteps) throw new StepLimitError(this.maxSteps);
     if (this.#pending.has(taskId)) throw new TypeError(`Task already awaits approval: ${taskId}`);
 
