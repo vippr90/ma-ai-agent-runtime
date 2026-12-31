@@ -14,6 +14,7 @@ async function body(response) { return response.json(); }
 test("public MCP initializes without credentials", async () => {
   const response = await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("MCP-Protocol-Version"), "2025-06-18");
   assert.equal((await body(response)).result.serverInfo.name, "ma-core-mcp-public");
 });
 
