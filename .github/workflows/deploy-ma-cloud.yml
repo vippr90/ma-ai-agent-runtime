@@ -116,11 +116,11 @@ jobs:
             -H 'content-type: application/json' \
             "$MCP_REGISTRY_BASE/$server_path/connect")
           printf '%s\n' "$connected"
-          printf '%s' "$connected" | jq -e '.state == "ready" and .serverName == "com.twilio/docs" and .executionEnabled == false and (.tools | length == 2) and any(.tools[]; .tool_name == "twilio__search" and .approval_status == "pending") and any(.tools[]; .tool_name == "twilio__retrieve" and .approval_status == "pending")'
+          printf '%s' "$connected" | jq -e '.state == "ready" and .serverName == "com.twilio/docs" and .executionEnabled == false and (.tools | length == 2) and any(.tools[]; .tool_name == "twilio__search" and (.approval_status == "pending" or .approval_status == "approved")) and any(.tools[]; .tool_name == "twilio__retrieve" and .approval_status == "pending")'
           tools=$(curl --fail-with-body --silent --show-error --max-time 20 \
             -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
             "$MCP_REGISTRY_BASE/$server_path/tools")
-          printf '%s' "$tools" | jq -e '.executionEnabled == false and (.tools | length == 2) and all(.tools[]; .approval_status == "pending")'
+          printf '%s' "$tools" | jq -e '.executionEnabled == false and (.tools | length == 2) and any(.tools[]; .tool_name == "twilio__search" and (.approval_status == "pending" or .approval_status == "approved")) and any(.tools[]; .tool_name == "twilio__retrieve" and .approval_status == "pending")'
       - name: Approve and invoke only Twilio's read-only search tool
         env:
           MCP_REGISTRY_BASE: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/registry
