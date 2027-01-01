@@ -136,7 +136,7 @@ jobs:
             "$MCP_REGISTRY_BASE/$server_path/tools/twilio__search/review")
           printf '%s\\n' "$approval"
           printf '%s' "$approval" | jq -e '.toolName == "twilio__search" and .approvalStatus == "approved" and .executionEnabled == false'
-          result=$(curl --fail-with-body --silent --show-error --max-time 45 \
+          result=$(curl --silent --show-error --max-time 45 \
             -X POST -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
             -H 'content-type: application/json' \
             --data '{"serverName":"com.twilio/docs","version":"unversioned","toolName":"twilio__search","arguments":{"query":"Twilio Programmable Messaging SMS API documentation","source":"docs","limit":3}}' \
