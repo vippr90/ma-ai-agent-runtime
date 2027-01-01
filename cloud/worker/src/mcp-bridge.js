@@ -71,6 +71,28 @@ const TOOLS = Object.freeze([
       additionalProperties: false
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  },
+  {
+    name: "ma_mcp_tools_list",
+    description: "Liệt kê các công cụ MCP bên ngoài đã được MA duyệt, kết nối và cấp quyền chỉ đọc.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  },
+  {
+    name: "ma_mcp_tool_call",
+    description: "Gọi một công cụ MCP bên ngoài chỉ khi máy chủ và công cụ đã được MA duyệt riêng, công cụ được xác nhận chỉ đọc và tham số hợp lệ theo schema.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        serverName: { type: "string", minLength: 3, maxLength: 180 },
+        version: { type: "string", minLength: 1, maxLength: 80 },
+        toolName: { type: "string", minLength: 1, maxLength: 128 },
+        arguments: { type: "object" }
+      },
+      required: ["serverName", "version", "toolName", "arguments"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false }
   }
 ]);
 
@@ -131,6 +153,15 @@ function validateArguments(name, args) {
   if (["ma_task_get", "ma_task_messages", "ma_team_intelligence"].includes(name)) {
     return Object.keys(args).length === 1 && typeof args.taskId === "string" && UUID.test(args.taskId);
   }
+  if (name === "ma_mcp_tools_list") return Object.keys(args).length === 0;
+  if (name === "ma_mcp_tool_call") {
+    return Object.keys(args).every(key => ["serverName", "version", "toolName", "arguments"].includes(key))
+      && typeof args.serverName === "string" && args.serverName.length >= 3 && args.serverName.length <= 180
+      && typeof args.version === "string" && args.version.length >= 1 && args.version.length <= 80
+      && typeof args.toolName === "string" && args.toolName.length >= 1 && args.toolName.length <= 128
+      && args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
+      && new TextEncoder().encode(JSON.stringify(args.arguments)).byteLength <= 16 * 1024;
+  }
   return false;
 }
 
@@ -159,6 +190,12 @@ async function toolCall(name, args, requestId, identity, callApi) {
     const params = new URLSearchParams({ q: args.query.trim(), limit: String(args.limit ?? 10) });
     if (args.category) params.set("category", args.category);
     path = "/api/memory/search?" + params.toString();
+  } else if (name === "ma_mcp_tools_list") {
+    path = "/api/mcp/tools";
+  } else if (name === "ma_mcp_tool_call") {
+    path = "/api/mcp/tools/call";
+    method = "POST";
+    body = args;
   }
 
   const idempotencyKey = name === "ma_team_dispatch"
@@ -241,6 +278,9 @@ export async function handleMcpBridge(request, env, { authenticateAgent, hasScop
     try {
       if (name === "ma_memory_search" && !hasScope(identity, "memory:read")) {
         return response({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: JSON.stringify({ error: "MEMORY_READ_SCOPE_REQUIRED" }) }], isError: true } }, 200, protocolHeader);
+      }
+      if (["ma_mcp_tools_list", "ma_mcp_tool_call"].includes(name) && !hasScope(identity, "tools:invoke")) {
+        return response({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: JSON.stringify({ error: "TOOLS_INVOKE_SCOPE_REQUIRED" }) }], isError: true } }, 200, protocolHeader);
       }
       const result = await toolCall(name, args, message.id, identity, callApi);
       return response({ jsonrpc: "2.0", id: message.id, result }, 200, protocolHeader);
