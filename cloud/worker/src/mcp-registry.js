@@ -159,8 +159,10 @@ function validateJsonSchema(schema, value, depth = 0) {
   switch (schema.type) {
     case "object": {
       if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-      const properties = schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties) ? schema.properties : {};
-      const required = Array.isArray(schema.required) ? schema.required : [];
+      if (schema.properties !== undefined && (!schema.properties || typeof schema.properties !== "object" || Array.isArray(schema.properties))) return false;
+      if (schema.required !== undefined && !Array.isArray(schema.required)) return false;
+      const properties = schema.properties || {};
+      const required = schema.required || [];
       if (required.some(key => typeof key !== "string" || !Object.prototype.hasOwnProperty.call(value, key))) return false;
       if (schema.additionalProperties === false && Object.keys(value).some(key => !Object.prototype.hasOwnProperty.call(properties, key))) return false;
       if (Object.keys(value).some(key => !Object.prototype.hasOwnProperty.call(properties, key))) return false;

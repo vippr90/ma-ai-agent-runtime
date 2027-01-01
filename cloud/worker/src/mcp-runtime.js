@@ -145,8 +145,26 @@ export class MAMcpRuntime extends DurableObject {
       try {
         await this.mcp.waitForConnections({ timeout: 10000 });
         const server = this.mcp.listServers().find(item => item.id === body.id);
-        const state = this.mcp.mcpConnections[body.id]?.connectionState;
-        if (!server || state !== "connected") return json({ error: "MCP_SERVER_NOT_CONNECTED" }, 409);
+        if (!server) return json({ error: "MCP_SERVER_NOT_REGISTERED" }, 404);
+        let state = this.mcp.mcpConnections[body.id]?.connectionState || "restoring";
+        if (state !== "connected" && state !== "ready") {
+          // Durable Object wake-ups can leave a persisted server registered while
+          // its transport is still restoring or has recorded a previous failure.
+          // An explicit tool request is the bounded, user-authorized reconnect path.
+          const connection = await this.mcp.connectToServer(body.id);
+          if (connection.state === "connected") {
+            const discovery = await this.mcp.discoverIfConnected(body.id, { timeoutMs: 20000 });
+            if (!discovery?.success) {
+              return json({ error: "MCP_RECONNECT_DISCOVERY_FAILED", state: discovery?.state || "failed" }, 502);
+            }
+          } else if (connection.state !== "ready") {
+            return json({ error: "MCP_RECONNECT_FAILED", state: connection.state || state }, 502);
+          }
+          state = this.mcp.mcpConnections[body.id]?.connectionState || connection.state;
+        }
+        if (state !== "connected" && state !== "ready") {
+          return json({ error: "MCP_SERVER_NOT_CONNECTED", state }, 409);
+        }
         const discovered = this.mcp.listTools({ serverId: body.id }).some(tool => tool.name === body.name);
         if (!discovered) return json({ error: "MCP_TOOL_NOT_DISCOVERED" }, 404);
         const result = await this.mcp.callTool({
