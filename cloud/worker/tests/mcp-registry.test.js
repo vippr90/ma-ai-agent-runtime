@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleMcpRegistryApi, handleMcpToolCall } from "../src/mcp-registry.js";
+import { handleMcpRegistryApi, handleMcpToolCall, handleMcpToolCatalog } from "../src/mcp-registry.js";
 
 function mockDb({ trustStatus = "unverified", rows = [] } = {}) {
   const calls = [];
@@ -316,4 +316,30 @@ test("MCP tool execution rejects non-object and oversized argument payloads", as
   const oversized = await handleMcpToolCall(request("/api/mcp/tools/call", "POST", { ...base, arguments: { query: "x".repeat(17000) } }), env, { isAdmin: true });
   assert.equal(oversized.status, 413);
   assert.equal(env.calls.length, 0);
+});
+
+test("MCP tool catalog lists only approved, connected, read-only tools", async () => {
+  const DB = mockDb({ rows: [
+    { server_name: "com.twilio/docs", version: "unversioned", server_title: "Twilio Docs", tool_name: "twilio__search", title: "Search", description: "Search public docs", input_schema_json: '{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}', annotations_json: '{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}' },
+    { server_name: "com.example/write", version: "1", server_title: "Example", tool_name: "write_file", title: "Write", description: "Writes files", input_schema_json: '{"type":"object"}', annotations_json: '{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true}' }
+  ] });
+  const response = await handleMcpToolCatalog(
+    request("/api/mcp/tools"),
+    { DB },
+    { identity: { scopes: ["tools:invoke"] } }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.count, 1);
+  assert.equal(result.tools[0].toolName, "twilio__search");
+  assert.equal(result.executionEnabled, true);
+});
+
+test("MCP tool catalog requires tools:invoke scope", async () => {
+  const response = await handleMcpToolCatalog(
+    request("/api/mcp/tools"),
+    { DB: mockDb() },
+    { identity: { scopes: [] } }
+  );
+  assert.equal(response.status, 403);
 });

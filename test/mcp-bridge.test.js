@@ -46,7 +46,7 @@ test("MCP tools/list exposes only the fixed MA Core task allowlist", async () =>
   const response = await handleMcpBridge(makeRequest({ jsonrpc: "2.0", id: 2, method: "tools/list" }), {}, dependencies());
   const payload = await response.json();
   assert.deepEqual(payload.result.tools.map(tool => tool.name), [
-    "ma_team_dispatch", "ma_tasks_list", "ma_task_get", "ma_task_messages", "ma_memory_search", "ma_team_intelligence"
+    "ma_team_dispatch", "ma_tasks_list", "ma_task_get", "ma_task_messages", "ma_memory_search", "ma_team_intelligence", "ma_mcp_tools_list", "ma_mcp_tool_call"
   ]);
 });
 

@@ -144,6 +144,39 @@ async function storeDiscoveredTools(env, serverName, version, tools) {
 }
 
 
+
+/** Return only tools that have passed both server and per-tool governance. */
+export async function handleMcpToolCatalog(request, env, { identity = null, isAdmin = false } = {}) {
+  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  if (!isAdmin && (!identity || !Array.isArray(identity.scopes) || !identity.scopes.includes("tools:invoke"))) {
+    return json({ error: "MCP_TOOL_INVOKE_SCOPE_REQUIRED" }, 403);
+  }
+  const rows = await env.DB.prepare(
+    "SELECT r.server_name, r.version, r.title AS server_title, t.tool_name, t.title, t.description, t.input_schema_json, t.annotations_json " +
+    "FROM mcp_registry r INNER JOIN mcp_registry_tools t ON t.server_name = r.server_name AND t.version = r.version " +
+    "WHERE r.trust_status = 'approved' AND r.connection_status = 'connected' AND t.approval_status = 'approved' " +
+    "ORDER BY r.server_name, t.tool_name LIMIT 100"
+  ).all();
+  const tools = (rows.results || []).filter(row => {
+    const annotations = parseJsonObject(row.annotations_json);
+    return annotations?.readOnlyHint === true && annotations.destructiveHint !== true && annotations.openWorldHint !== true;
+  }).map(row => ({
+    serverName: row.server_name,
+    version: row.version,
+    serverTitle: row.server_title,
+    toolName: row.tool_name,
+    title: row.title,
+    description: row.description,
+    inputSchema: parseJsonObject(row.input_schema_json) || { type: "object", properties: {} }
+  }));
+  return json({
+    tools,
+    count: tools.length,
+    policy: "only approved, connected servers and individually approved read-only tools are discoverable",
+    executionEnabled: tools.length > 0
+  });
+}
+
 function parseJsonObject(value) {
   try {
     const parsed = JSON.parse(value || "{}");

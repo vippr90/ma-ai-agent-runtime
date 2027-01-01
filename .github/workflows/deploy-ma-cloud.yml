@@ -143,6 +143,17 @@ jobs:
             "$MCP_TOOL_CALL_URL")
           printf '%s\\n' "$result"
           printf '%s' "$result" | jq -e '.executionEnabled == true and .policy == "approved-read-only-tool" and .toolName == "twilio__search" and (.result.content | length > 0) and (.result.isError == false)'
+      - name: Verify only approved read-only MCP tools are discoverable
+        env:
+          MCP_TOOL_CATALOG_URL: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/tools
+          MA_ADMIN_TOKEN: ${{ secrets.MA_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          catalog=$(curl --fail-with-body --silent --show-error --max-time 20 \
+            -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
+            "$MCP_TOOL_CATALOG_URL")
+          printf '%s\\n' "$catalog"
+          printf '%s' "$catalog" | jq -e '.count == 1 and .executionEnabled == true and .tools[0].serverName == "com.twilio/docs" and .tools[0].toolName == "twilio__search"'
       - name: Smoke test no-key read-only remote MCP
         env:
           MCP_RUNTIME_TEST_URL: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/runtime/self-test
