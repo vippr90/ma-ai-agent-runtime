@@ -273,6 +273,7 @@ export async function handleMcpToolCall(request, env, { identity = null, isAdmin
   const result = runtime.data.result;
   const serialized = JSON.stringify(result);
   if (new TextEncoder().encode(serialized).byteLength > 48 * 1024) {
+    await audit(env, "mcp.tool_call.failed", String(identity?.id || identity?.agentId || "unknown").slice(0, 100) + ":" + body.serverName + "@" + body.version + ":" + body.toolName + ":result-too-large");
     return json({ error: "MCP_TOOL_RESULT_TOO_LARGE" }, 502);
   }
   await audit(env, "mcp.tool_call.succeeded", String(identity?.id || identity?.agentId || "unknown").slice(0, 100) + ":" + body.serverName + "@" + body.version + ":" + body.toolName);
