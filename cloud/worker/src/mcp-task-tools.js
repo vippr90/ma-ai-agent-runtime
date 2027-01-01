@@ -40,6 +40,11 @@ export async function runMcpToolStep({ env, network, providers, prompt, system, 
     role: agent.role,
     scopes: AGENT_ROLE_SCOPES[agent.role] || []
   };
+  // Count persisted executions so retries/reclaims cannot reset the per-task budget.
+  const priorCalls = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM events WHERE event_type IN ('mcp.tool_call.succeeded', 'mcp.tool_call.failed') AND detail LIKE ?"
+  ).bind("task:" + String(taskId).slice(0, 36) + ":%").first();
+  if ((priorCalls?.count || 0) >= 3) return null;
   const catalogResponse = await handleMcpToolCatalog(
     new Request("https://ma.internal/api/mcp/tools", { method: "GET" }),
     env,
