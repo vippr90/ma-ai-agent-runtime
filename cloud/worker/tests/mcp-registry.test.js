@@ -182,3 +182,121 @@ test("curated import rejects unknown IDs and arbitrary endpoint fields", async (
   assert.equal(injected.status, 400);
   assert.equal(DB.calls.some(call => call.sql.includes("INSERT INTO mcp_registry")), false);
 });
+
+
+function executionDb({ server = { trust_status: "approved", connection_status: "connected" }, tool = {
+  approval_status: "approved",
+  annotations_json: JSON.stringify({ readOnlyHint: true, destructiveHint: false, openWorldHint: false }),
+  input_schema_json: JSON.stringify({
+    type: "object",
+    properties: { query: { type: "string", minLength: 3, maxLength: 200 }, limit: { type: "integer", minimum: 1, maximum: 10 } },
+    required: ["query"]
+  })
+} } = {}) {
+  const calls = [];
+  return {
+    calls,
+    prepare(sql) {
+      return {
+        bind: (...args) => ({
+          async first() {
+            calls.push({ sql, args });
+            if (sql.includes("SELECT trust_status, connection_status")) return server;
+            if (sql.includes("SELECT input_schema_json")) return tool;
+            return null;
+          },
+          async run() { calls.push({ sql, args }); return { success: true, meta: { changes: 1 } }; },
+          async all() { calls.push({ sql, args }); return { results: [] }; }
+        })
+      };
+    }
+  };
+}
+
+function runtimeBinding({ result = { content: [{ type: "text", text: "Twilio documentation result" }], isError: false } } = {}) {
+  const calls = [];
+  return {
+    calls,
+    MA_MCP_RUNTIME: {
+      idFromName: name => name,
+      get: id => ({
+        async fetch(request) {
+          const body = await request.json();
+          calls.push({ id, path: new URL(request.url).pathname, body });
+          return new Response(JSON.stringify({ ok: true, result }), { status: 200 });
+        }
+      })
+    }
+  };
+}
+
+test("MCP tool execution requires explicit tools:invoke scope", async () => {
+  const DB = executionDb();
+  const env = runtimeBinding();
+  env.DB = DB;
+  const response = await handleMcpToolCall(
+    request("/api/mcp/tools/call", "POST", { serverName: "com.twilio/docs", version: "unversioned", toolName: "twilio__search", arguments: { query: "SMS API" } }),
+    env,
+    { identity: { scopes: [] } }
+  );
+  assert.equal(response.status, 403);
+  assert.equal(env.calls.length, 0);
+});
+
+test("MCP tool execution fails closed for unapproved server, tool, or non-read-only annotations", async () => {
+  const payload = { serverName: "com.twilio/docs", version: "unversioned", toolName: "twilio__search", arguments: { query: "SMS API" } };
+  for (const [server, tool, expected] of [
+    [{ trust_status: "unverified", connection_status: "connected" }, undefined, "MCP_SERVER_NOT_READY"],
+    [{ trust_status: "approved", connection_status: "not_connected" }, undefined, "MCP_SERVER_NOT_READY"],
+    [undefined, { approval_status: "pending", annotations_json: '{"readOnlyHint":true}', input_schema_json: '{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}' }, "MCP_TOOL_NOT_APPROVED"],
+    [undefined, { approval_status: "approved", annotations_json: '{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}', input_schema_json: '{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}' }, "MCP_TOOL_NOT_READ_ONLY"]
+  ]) {
+    const DB = executionDb({ ...(server ? { server } : {}), ...(tool ? { tool } : {}) });
+    const env = runtimeBinding(); env.DB = DB;
+    const response = await handleMcpToolCall(request("/api/mcp/tools/call", "POST", payload), env, { identity: { scopes: ["tools:invoke"] } });
+    assert.equal((await response.json()).error, expected);
+    assert.equal(env.calls.length, 0);
+  }
+});
+
+test("MCP tool execution validates arguments against the stored JSON schema", async () => {
+  const DB = executionDb();
+  const env = runtimeBinding(); env.DB = DB;
+  const response = await handleMcpToolCall(
+    request("/api/mcp/tools/call", "POST", { serverName: "com.twilio/docs", version: "unversioned", toolName: "twilio__search", arguments: { query: "x", surprise: true } }),
+    env,
+    { identity: { scopes: ["tools:invoke"] } }
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "MCP_TOOL_ARGUMENTS_INVALID");
+  assert.equal(env.calls.length, 0);
+});
+
+test("MCP tool execution calls only the approved runtime tool and records the outcome", async () => {
+  const DB = executionDb();
+  const env = runtimeBinding(); env.DB = DB;
+  const response = await handleMcpToolCall(
+    request("/api/mcp/tools/call", "POST", { serverName: "com.twilio/docs", version: "unversioned", toolName: "twilio__search", arguments: { query: "Twilio SMS API", limit: 3 } }),
+    env,
+    { identity: { agentId: "agent-1", scopes: ["tools:invoke"] } }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.executionEnabled, true);
+  assert.equal(result.policy, "approved-read-only-tool");
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].path, "/call-tool");
+  assert.equal(env.calls[0].body.name, "twilio__search");
+  assert.ok(DB.calls.some(call => call.sql.includes("mcp.tool_call.succeeded")));
+});
+
+test("MCP tool execution rejects non-object and oversized argument payloads", async () => {
+  const DB = executionDb();
+  const env = runtimeBinding(); env.DB = DB;
+  const base = { serverName: "com.twilio/docs", version: "unversioned", toolName: "twilio__search" };
+  const invalid = await handleMcpToolCall(request("/api/mcp/tools/call", "POST", { ...base, arguments: [] }), env, { isAdmin: true });
+  assert.equal(invalid.status, 400);
+  const oversized = await handleMcpToolCall(request("/api/mcp/tools/call", "POST", { ...base, arguments: { query: "x".repeat(17000) } }), env, { isAdmin: true });
+  assert.equal(oversized.status, 413);
+  assert.equal(env.calls.length, 0);
+});
