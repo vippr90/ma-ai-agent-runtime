@@ -133,6 +133,43 @@ export class MAMcpRuntime extends DurableObject {
       }
     }
 
+    if (request.method === "POST" && url.pathname.endsWith("/call-tool")) {
+      const parsed = await readJson(request);
+      if (parsed.error) return json({ error: parsed.error }, parsed.error === "BODY_TOO_LARGE" ? 413 : 400);
+      const body = parsed.body;
+      if (!body || typeof body.id !== "string" || !/^[a-z0-9][a-z0-9_-]{7,63}$/i.test(body.id)
+          || typeof body.name !== "string" || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(body.name)
+          || !body.arguments || typeof body.arguments !== "object" || Array.isArray(body.arguments)) {
+        return json({ error: "INVALID_TOOL_CALL" }, 400);
+      }
+      try {
+        await this.mcp.waitForConnections({ timeout: 10000 });
+        const server = this.mcp.listServers().find(item => item.id === body.id);
+        const state = this.mcp.mcpConnections[body.id]?.connectionState;
+        if (!server || state !== "connected") return json({ error: "MCP_SERVER_NOT_CONNECTED" }, 409);
+        const discovered = this.mcp.listTools({ serverId: body.id }).some(tool => tool.name === body.name);
+        if (!discovered) return json({ error: "MCP_TOOL_NOT_DISCOVERED" }, 404);
+        const result = await this.mcp.callTool({
+          serverId: body.id,
+          name: body.name,
+          arguments: body.arguments
+        });
+        const safeResult = {
+          content: Array.isArray(result?.content)
+            ? result.content.filter(item => item && item.type === "text" && typeof item.text === "string")
+              .slice(0, 8).map(item => ({ type: "text", text: item.text.slice(0, 12000) }))
+            : [],
+          isError: result?.isError === true
+        };
+        if (!safeResult.content.length) return json({ ok: false, error: "MCP_TOOL_RETURNED_NO_TEXT" }, 502);
+        if (safeResult.isError) return json({ ok: false, error: "MCP_TOOL_RETURNED_ERROR", result: safeResult }, 502);
+        return json({ ok: true, result: safeResult });
+      } catch (error) {
+        const message = error instanceof Error ? error.message.slice(0, 240) : "MCP_TOOL_CALL_FAILED";
+        return json({ ok: false, error: message }, 502);
+      }
+    }
+
     if (request.method === "POST" && url.pathname.endsWith("/disconnect")) {
       const parsed = await readJson(request);
       if (parsed.error) return json({ error: parsed.error }, parsed.error === "BODY_TOO_LARGE" ? 413 : 400);
