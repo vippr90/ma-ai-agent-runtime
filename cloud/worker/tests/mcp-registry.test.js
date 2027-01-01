@@ -272,6 +272,23 @@ test("MCP tool execution validates arguments against the stored JSON schema", as
   assert.equal(env.calls.length, 0);
 });
 
+test("MCP tool execution rejects malformed stored JSON Schema instead of ignoring invalid required rules", async () => {
+  const DB = executionDb({ tool: {
+    approval_status: "approved",
+    annotations_json: '{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}',
+    input_schema_json: '{"type":"object","properties":{"query":{"type":"string"}},"required":"query"}'
+  } });
+  const env = runtimeBinding(); env.DB = DB;
+  const response = await handleMcpToolCall(
+    request("/api/mcp/tools/call", "POST", { serverName: "com.twilio/docs", version: "unversioned", toolName: "twilio__search", arguments: { query: "Twilio docs" } }),
+    env,
+    { identity: { scopes: ["tools:invoke"] } }
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "MCP_TOOL_ARGUMENTS_INVALID");
+  assert.equal(env.calls.length, 0);
+});
+
 test("MCP tool execution calls only the approved runtime tool and records the outcome", async () => {
   const DB = executionDb();
   const env = runtimeBinding(); env.DB = DB;
