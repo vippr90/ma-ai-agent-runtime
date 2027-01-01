@@ -121,6 +121,28 @@ jobs:
             -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
             "$MCP_REGISTRY_BASE/$server_path/tools")
           printf '%s' "$tools" | jq -e '.executionEnabled == false and (.tools | length == 2) and all(.tools[]; .approval_status == "pending")'
+      - name: Approve and invoke only Twilio's read-only search tool
+        env:
+          MCP_REGISTRY_BASE: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/registry
+          MCP_TOOL_CALL_URL: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/tools/call
+          MA_ADMIN_TOKEN: ${{ secrets.MA_ADMIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          server_path='com.twilio%2Fdocs/unversioned'
+          approval=$(curl --fail-with-body --silent --show-error --max-time 20 \
+            -X POST -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
+            -H 'content-type: application/json' \
+            --data '{"approvalStatus":"approved"}' \
+            "$MCP_REGISTRY_BASE/$server_path/tools/twilio__search/review")
+          printf '%s\\n' "$approval"
+          printf '%s' "$approval" | jq -e '.toolName == "twilio__search" and .approvalStatus == "approved" and .executionEnabled == false'
+          result=$(curl --fail-with-body --silent --show-error --max-time 45 \
+            -X POST -H "Authorization: Bearer $MA_ADMIN_TOKEN" \
+            -H 'content-type: application/json' \
+            --data '{"serverName":"com.twilio/docs","version":"unversioned","toolName":"twilio__search","arguments":{"query":"Twilio Programmable Messaging SMS API documentation","source":"docs","limit":3}}' \
+            "$MCP_TOOL_CALL_URL")
+          printf '%s\\n' "$result"
+          printf '%s' "$result" | jq -e '.executionEnabled == true and .policy == "approved-read-only-tool" and .toolName == "twilio__search" and (.result.content | length > 0) and (.result.isError == false)'
       - name: Smoke test no-key read-only remote MCP
         env:
           MCP_RUNTIME_TEST_URL: https://ma-cloud-workspace.vippr90.workers.dev/api/mcp/runtime/self-test
