@@ -143,6 +143,113 @@ async function storeDiscoveredTools(env, serverName, version, tools) {
   }
 }
 
+
+function parseJsonObject(value) {
+  try {
+    const parsed = JSON.parse(value || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+
+function validateJsonSchema(schema, value, depth = 0) {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema) || depth > 12) return false;
+  const allowedKeywords = new Set(["type", "properties", "required", "additionalProperties", "enum", "items", "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems", "uniqueItems", "description", "default", "title"]);
+  if (Object.keys(schema).some(key => !allowedKeywords.has(key))) return false;
+  if (Array.isArray(schema.enum) && !schema.enum.some(item => JSON.stringify(item) === JSON.stringify(value))) return false;
+  switch (schema.type) {
+    case "object": {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+      const properties = schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties) ? schema.properties : {};
+      const required = Array.isArray(schema.required) ? schema.required : [];
+      if (required.some(key => typeof key !== "string" || !Object.prototype.hasOwnProperty.call(value, key))) return false;
+      if (schema.additionalProperties === false && Object.keys(value).some(key => !Object.prototype.hasOwnProperty.call(properties, key))) return false;
+      if (Object.keys(value).some(key => !Object.prototype.hasOwnProperty.call(properties, key))) return false;
+      return Object.entries(value).every(([key, item]) => validateJsonSchema(properties[key], item, depth + 1));
+    }
+    case "array": {
+      if (!Array.isArray(value)) return false;
+      if (Number.isInteger(schema.minItems) && value.length < schema.minItems) return false;
+      if (Number.isInteger(schema.maxItems) && value.length > schema.maxItems) return false;
+      if (schema.uniqueItems === true && new Set(value.map(item => JSON.stringify(item))).size !== value.length) return false;
+      return Boolean(schema.items) && value.every(item => validateJsonSchema(schema.items, item, depth + 1));
+    }
+    case "string":
+      return typeof value === "string"
+        && (!Number.isInteger(schema.minLength) || value.length >= schema.minLength)
+        && (!Number.isInteger(schema.maxLength) || value.length <= schema.maxLength);
+    case "integer":
+      return Number.isInteger(value)
+        && (typeof schema.minimum !== "number" || value >= schema.minimum)
+        && (typeof schema.maximum !== "number" || value <= schema.maximum);
+    case "number":
+      return typeof value === "number" && Number.isFinite(value)
+        && (typeof schema.minimum !== "number" || value >= schema.minimum)
+        && (typeof schema.maximum !== "number" || value <= schema.maximum);
+    case "boolean": return typeof value === "boolean";
+    default: return false;
+  }
+}
+
+/**
+ * Agent-facing, fail-closed execution lane. Only explicitly approved read-only
+ * tools on approved, connected servers can be invoked.
+ */
+export async function handleMcpToolCall(request, env, { identity = null, isAdmin = false } = {}) {
+  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (!isAdmin && (!identity || !Array.isArray(identity.scopes) || !identity.scopes.includes("tools:invoke"))) {
+    return json({ error: "MCP_TOOL_INVOKE_SCOPE_REQUIRED" }, 403);
+  }
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "INVALID_JSON" }, 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body)
+      || Object.keys(body).some(key => !["serverName", "version", "toolName", "arguments"].includes(key))
+      || typeof body.serverName !== "string" || body.serverName.length > MAX_SERVER_NAME
+      || typeof body.version !== "string" || body.version.length > 80
+      || typeof body.toolName !== "string" || body.toolName.length > 128
+      || !body.arguments || typeof body.arguments !== "object" || Array.isArray(body.arguments)) {
+    return json({ error: "INVALID_MCP_TOOL_REQUEST" }, 400);
+  }
+  const argsJson = JSON.stringify(body.arguments);
+  if (new TextEncoder().encode(argsJson).byteLength > 16 * 1024) return json({ error: "MCP_TOOL_ARGUMENTS_TOO_LARGE" }, 413);
+  const server = await env.DB.prepare(
+    "SELECT trust_status, connection_status FROM mcp_registry WHERE server_name = ? AND version = ?"
+  ).bind(body.serverName, body.version).first();
+  if (!server || server.trust_status !== "approved" || server.connection_status !== "connected") {
+    return json({ error: "MCP_SERVER_NOT_READY" }, 409);
+  }
+  const tool = await env.DB.prepare(
+    "SELECT input_schema_json, annotations_json, approval_status, tool_hash FROM mcp_registry_tools WHERE server_name = ? AND version = ? AND tool_name = ?"
+  ).bind(body.serverName, body.version, body.toolName).first();
+  if (!tool || tool.approval_status !== "approved") return json({ error: "MCP_TOOL_NOT_APPROVED" }, 403);
+  const annotations = parseJsonObject(tool.annotations_json);
+  if (!annotations || annotations.readOnlyHint !== true || annotations.destructiveHint === true || annotations.openWorldHint === true) {
+    return json({ error: "MCP_TOOL_NOT_READ_ONLY" }, 403);
+  }
+  const schema = parseJsonObject(tool.input_schema_json);
+  if (!schema || schema.type !== "object" || !validateJsonSchema(schema, body.arguments)) {
+    return json({ error: "MCP_TOOL_ARGUMENTS_INVALID" }, 400);
+  }
+  const runtimeId = "mcp_" + (await sha256(body.serverName + "@" + body.version)).slice(0, 32);
+  const runtime = await callRuntime(env, "/call-tool", { id: runtimeId, name: body.toolName, arguments: body.arguments });
+  if (!runtime.ok || runtime.data?.ok !== true) {
+    await audit(env, "mcp.tool_call.failed", body.serverName + "@" + body.version + ":" + body.toolName);
+    return json({ error: runtime.data?.error || runtime.error || "MCP_TOOL_CALL_FAILED" }, 502);
+  }
+  const result = runtime.data.result;
+  const serialized = JSON.stringify(result);
+  if (new TextEncoder().encode(serialized).byteLength > 48 * 1024) {
+    return json({ error: "MCP_TOOL_RESULT_TOO_LARGE" }, 502);
+  }
+  await audit(env, "mcp.tool_call.succeeded", body.serverName + "@" + body.version + ":" + body.toolName);
+  return json({
+    serverName: body.serverName,
+    toolName: body.toolName,
+    result,
+    executionEnabled: true,
+    policy: "approved-read-only-tool"
+  });
+}
+
 async function decodeSegment(value) {
   try { return decodeURIComponent(value); } catch { return null; }
 }
