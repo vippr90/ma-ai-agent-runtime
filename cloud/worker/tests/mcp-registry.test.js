@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleMcpRegistryApi } from "../src/mcp-registry.js";
+import { handleMcpRegistryApi, handleMcpToolCall } from "../src/mcp-registry.js";
 
 function mockDb({ trustStatus = "unverified", rows = [] } = {}) {
   const calls = [];
