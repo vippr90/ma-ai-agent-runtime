@@ -267,7 +267,7 @@ export async function handleMcpToolCall(request, env, { identity = null, isAdmin
   const runtimeId = "mcp_" + (await sha256(body.serverName + "@" + body.version)).slice(0, 32);
   const runtime = await callRuntime(env, "/call-tool", { id: runtimeId, name: body.toolName, arguments: body.arguments });
   if (!runtime.ok || runtime.data?.ok !== true) {
-    await audit(env, "mcp.tool_call.failed", body.serverName + "@" + body.version + ":" + body.toolName);
+    await audit(env, "mcp.tool_call.failed", String(identity?.id || identity?.agentId || "unknown").slice(0, 100) + ":" + body.serverName + "@" + body.version + ":" + body.toolName);
     return json({ error: runtime.data?.error || runtime.error || "MCP_TOOL_CALL_FAILED" }, 502);
   }
   const result = runtime.data.result;
@@ -275,7 +275,7 @@ export async function handleMcpToolCall(request, env, { identity = null, isAdmin
   if (new TextEncoder().encode(serialized).byteLength > 48 * 1024) {
     return json({ error: "MCP_TOOL_RESULT_TOO_LARGE" }, 502);
   }
-  await audit(env, "mcp.tool_call.succeeded", body.serverName + "@" + body.version + ":" + body.toolName);
+  await audit(env, "mcp.tool_call.succeeded", String(identity?.id || identity?.agentId || "unknown").slice(0, 100) + ":" + body.serverName + "@" + body.version + ":" + body.toolName);
   return json({
     serverName: body.serverName,
     toolName: body.toolName,
