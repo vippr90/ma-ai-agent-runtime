@@ -17,7 +17,7 @@ import { buildTeamMessage, formatTeamTranscript } from "./team-messages.js";
 import { evaluateTeamIntelligence } from "./team-intelligence.js";
 import { handleMcpBridge } from "./mcp-bridge.js";
 import { handlePublicMcp } from "./mcp-public.js";
-import { handleMcpRegistryApi } from "./mcp-registry.js";
+import { handleMcpRegistryApi, handleMcpToolCall } from "./mcp-registry.js";
 
 import { mcpSetupPage } from "./mcp-setup.js";
 import { summarizeAgentPerformance } from "./team-performance.js";
@@ -373,6 +373,7 @@ async function handleApi(request, env) {
     return env.MA_MCP_RUNTIME.get(runtimeId).fetch(new Request("https://mcp-runtime.internal/self-test", { method: "POST" }));
   }
 
+  if (path === "/api/mcp/tools/call") return handleMcpToolCall(request, env, { identity, isAdmin });
   if (path === "/api/mcp/registry" || path.startsWith("/api/mcp/registry/")) return handleMcpRegistryApi(request, env, isAdmin);
 
 
