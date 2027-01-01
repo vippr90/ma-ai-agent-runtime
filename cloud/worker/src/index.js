@@ -299,13 +299,9 @@ async function executeTask(env, taskId) {
           system,
           maxTokens: 1024
         });
-      } else if (mcpPlan?.response) {
-        result = {
-          status: "complete", requested: 1, succeeded: 1,
-          responses: [{ provider: mcpPlan.response.provider, model: mcpPlan.response.model, text: mcpPlan.response.text, usage: mcpPlan.response.usage }],
-          failures: []
-        };
       } else {
+        // Preserve the configured multi-model quorum whenever the planner decides
+        // that no external MCP tool is needed.
         result = await network.consult({
           prompt,
           providers: selected,
