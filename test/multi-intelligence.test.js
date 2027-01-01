@@ -164,3 +164,45 @@ test("Gemma 4 disables built-in thinking for bounded team steps", async () => {
   assert.equal((await client.complete({ prompt: "test" })).text, "concise answer");
   assert.deepEqual(observed.chat_template_kwargs, { enable_thinking: false });
 });
+
+test("Cloudflare Workers AI native function calls are returned as structured tool calls", async () => {
+  let observed;
+  const client = new AIProviderClient({
+    id: "gemma-tools-test", type: "cloudflare-workers-ai", model: "@cf/google/gemma-4-26b-a4b-it",
+    ai: { run: async (_model, inputs) => {
+      observed = inputs;
+      return { choices: [{ message: { content: "", tool_calls: [{
+        id: "call-1", type: "function", function: { name: "mcp_tool_0", arguments: "{\"query\":\"Twilio SMS API\"}" }
+      }] } }] };
+    } }
+  });
+  const tools = [{ type: "function", function: { name: "mcp_tool_0", description: "Search docs", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } } }];
+  const result = await client.completeWithTools({ prompt: "Find Twilio SMS docs", tools });
+  assert.equal(result.toolCalls.length, 1);
+  assert.equal(result.toolCalls[0].name, "mcp_tool_0");
+  assert.equal(result.toolCalls[0].arguments, "{\"query\":\"Twilio SMS API\"}");
+  assert.deepEqual(observed.tools, tools);
+  assert.deepEqual(observed.chat_template_kwargs, { enable_thinking: false });
+});
+
+test("native tool calling rejects non-Workers-AI providers and invalid tool catalogs", async () => {
+  const client = new AIProviderClient({ id: "generic", baseUrl: "https://example.invalid/v1", model: "x", fetchImpl: fakeFetch("ok") });
+  await assert.rejects(() => client.completeWithTools({ prompt: "x", tools: [{ type: "function" }] }), /only for Cloudflare Workers AI/);
+  const cf = new AIProviderClient({ id: "cf", type: "cloudflare-workers-ai", model: "@cf/test", ai: { run: async () => ({ choices: [{ message: { content: "ok" } }] }) } });
+  await assert.rejects(() => cf.completeWithTools({ prompt: "x", tools: [] }), /1–16/);
+});
+
+test("network tool consultation selects one configured Workers AI provider without manufacturing quorum", async () => {
+  const calls = [];
+  const network = new MultiIntelligenceNetwork()
+    .register({ id: "external", baseUrl: "https://external.invalid/v1", model: "x", fetchImpl: fakeFetch("normal") })
+    .register({ id: "cf-a", type: "cloudflare-workers-ai", model: "@cf/test/a", ai: { run: async (_model, inputs) => {
+      calls.push("cf-a");
+      assert.equal(inputs.tools[0].function.name, "mcp_tool_0");
+      return { choices: [{ message: { content: "no tool needed" } }] };
+    } } })
+    .register({ id: "cf-b", type: "cloudflare-workers-ai", model: "@cf/test/b", ai: { run: async () => { calls.push("cf-b"); return { choices: [{ message: { content: "unused" } }] }; } } });
+  const result = await network.consultWithTools({ prompt: "question", providers: ["external", "cf-a", "cf-b"], tools: [{ type: "function", function: { name: "mcp_tool_0", description: "tool", parameters: { type: "object" } } }] });
+  assert.equal(result.provider, "cf-a");
+  assert.deepEqual(calls, ["cf-a"]);
+});
