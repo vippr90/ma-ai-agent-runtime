@@ -299,6 +299,15 @@ async function executeTask(env, taskId) {
           system,
           maxTokens: 1024
         });
+        result = {
+          ...result,
+          mcpToolExecution: {
+            status: mcpPlan.success ? "succeeded" : "failed",
+            serverName: mcpPlan.result?.serverName || null,
+            toolName: mcpPlan.result?.toolName || null,
+            plannerProvider: mcpPlan.provider || null
+          }
+        };
       } else {
         // Preserve the configured multi-model quorum whenever the planner decides
         // that no external MCP tool is needed.
