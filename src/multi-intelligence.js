@@ -14,6 +14,21 @@ export class MultiIntelligenceNetwork {
     return [...this.#providers.values()].map(({ id, type, model, baseUrl }) => ({ id, type, model, baseUrl }));
   }
 
+  async consultWithTools({ prompt, providers, system, temperature, maxTokens, tools } = {}) {
+    if (typeof prompt !== "string" || !prompt.trim()) throw new TypeError("prompt is required");
+    if (!Array.isArray(providers) || !providers.length || new Set(providers).size !== providers.length) {
+      throw new TypeError("providers must be a non-empty array of unique provider IDs");
+    }
+    const selected = providers.map(id => {
+      const provider = this.#providers.get(id);
+      if (!provider) throw new TypeError("Unknown provider: " + id);
+      return provider;
+    });
+    const capable = selected.find(provider => provider.type === "cloudflare-workers-ai" && typeof provider.completeWithTools === "function");
+    if (!capable) return null;
+    return capable.completeWithTools({ prompt, system, temperature, maxTokens, tools });
+  }
+
   async consult({ prompt, providers, system, temperature, maxTokens, minResponses = 1 } = {}) {
     if (typeof prompt !== "string" || !prompt.trim()) throw new TypeError("prompt is required");
     if (providers !== undefined && !Array.isArray(providers)) {
