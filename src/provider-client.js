@@ -78,6 +78,40 @@ export class AIProviderClient {
     }
   }
 
+  async completeWithTools({ prompt, system = "You are a helpful AI assistant.", temperature = 0.1, maxTokens = 1024, tools } = {}) {
+    required(prompt, "prompt");
+    if (this.type !== "cloudflare-workers-ai") throw new TypeError("Native function calling is currently enabled only for Cloudflare Workers AI");
+    if (!Array.isArray(tools) || tools.length < 1 || tools.length > 16) throw new TypeError("tools must contain 1–16 function definitions");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const inputs = {
+        messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+        temperature, max_tokens: maxTokens, tools
+      };
+      if (this.model === "@cf/zai-org/glm-4.7-flash" || this.model === "@cf/google/gemma-4-26b-a4b-it") {
+        inputs.chat_template_kwargs = { enable_thinking: false };
+      }
+      const result = await this.ai.run(this.model, inputs);
+      const message = result?.choices?.[0]?.message ?? result?.result?.choices?.[0]?.message;
+      const text = typeof message?.content === "string" ? message.content.trim()
+        : Array.isArray(message?.content) ? message.content.filter(part => part && typeof part.text === "string").map(part => part.text).join("\n").trim()
+        : this.#extract(result);
+      const toolCalls = Array.isArray(message?.tool_calls) ? message.tool_calls.slice(0, 4).map(call => ({
+        id: typeof call?.id === "string" ? call.id.slice(0, 128) : "",
+        name: typeof call?.function?.name === "string" ? call.function.name : "",
+        arguments: call?.function?.arguments
+      })) : [];
+      if (!text && !toolCalls.length) throw new Error("Provider " + this.id + " returned neither text nor tool calls");
+      return Object.freeze({ provider: this.id, model: this.model, text, toolCalls, usage: result?.usage ?? null });
+    } catch (error) {
+      if (error.name === "AbortError") throw new Error("Provider " + this.id + " timed out after " + this.timeoutMs + "ms");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   #request({ prompt, system, temperature, maxTokens }) {
     if (this.type === "ollama") return {
       url: joinUrl(this.baseUrl, "/api/chat"),
