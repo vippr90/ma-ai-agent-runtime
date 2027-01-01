@@ -287,7 +287,7 @@ test("MCP tool execution calls only the approved runtime tool and records the ou
   assert.equal(env.calls.length, 1);
   assert.equal(env.calls[0].path, "/call-tool");
   assert.equal(env.calls[0].body.name, "twilio__search");
-  assert.ok(DB.calls.some(call => call.sql.includes("mcp.tool_call.succeeded")));
+  assert.ok(DB.calls.some(call => call.args.includes("mcp.tool_call.succeeded")));
 });
 
 test("MCP tool execution rejects non-object and oversized argument payloads", async () => {
